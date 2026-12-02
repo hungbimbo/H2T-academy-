@@ -1,17 +1,36 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { Suspense, lazy, useCallback, useEffect, useMemo, useState } from 'react';
 import { Lock, LogIn } from 'lucide-react';
 import { AccountAndNotificationDrawer } from './components/AccountAndNotificationDrawer';
-import { AdminDashboard } from './components/AdminDashboard';
-import { AffiliateDashboard } from './components/AffiliateDashboard';
 import { ChangePasswordModal, LoginModal } from './components/AuthModals';
 import { CatalogView } from './components/CatalogView';
-import { CheckoutModal } from './components/CheckoutModal';
-import { DRMVideoPlayer } from './components/DRMVideoPlayer';
-import { EInvoiceModal } from './components/EInvoiceModal';
 import { H2TLogo } from './components/H2TLogo';
 import { Header, WorkspaceRoleBar } from './components/Header';
-import { InstructorDashboard } from './components/InstructorDashboard';
-import { TransactionsView } from './components/TransactionsView';
+
+const AdminDashboard = lazy(() =>
+  import('./components/AdminDashboard').then((m) => ({ default: m.AdminDashboard }))
+);
+const AffiliateDashboard = lazy(() =>
+  import('./components/AffiliateDashboard').then((m) => ({
+    default: m.AffiliateDashboard,
+  }))
+);
+const CheckoutModal = lazy(() =>
+  import('./components/CheckoutModal').then((m) => ({ default: m.CheckoutModal }))
+);
+const DRMVideoPlayer = lazy(() =>
+  import('./components/DRMVideoPlayer').then((m) => ({ default: m.DRMVideoPlayer }))
+);
+const EInvoiceModal = lazy(() =>
+  import('./components/EInvoiceModal').then((m) => ({ default: m.EInvoiceModal }))
+);
+const InstructorDashboard = lazy(() =>
+  import('./components/InstructorDashboard').then((m) => ({
+    default: m.InstructorDashboard,
+  }))
+);
+const TransactionsView = lazy(() =>
+  import('./components/TransactionsView').then((m) => ({ default: m.TransactionsView }))
+);
 import {
   INITIAL_ARTICLES,
   INITIAL_COURSES,
@@ -102,6 +121,16 @@ function loadInitialState(): PersistedState {
             mergedPaymentSettings.adminNotificationEmail =
               INITIAL_PAYMENT_SETTINGS.adminNotificationEmail;
           }
+          const rawUserId = parsed.currentUserId ?? GUEST_MEMBER.id;
+          const legacyDefaultStudent =
+            rawUserId === 'MEM-101' &&
+            !migratedMembers.find((m) => m.id === 'MEM-101')?.passwordHash;
+          const validUserId =
+            legacyDefaultStudent ||
+            (rawUserId !== GUEST_MEMBER.id &&
+              !migratedMembers.some((m) => m.id === rawUserId))
+              ? GUEST_MEMBER.id
+              : rawUserId;
           return {
             members: migratedMembers,
             courses: parsed.courses,
@@ -113,7 +142,7 @@ function loadInitialState(): PersistedState {
             progressMap: parsed.progressMap ?? INITIAL_PROGRESS,
             notifications: parsed.notifications ?? INITIAL_NOTIFICATIONS,
             emailLogs: parsed.emailLogs ?? INITIAL_EMAIL_LOGS,
-            currentUserId: parsed.currentUserId ?? migratedMembers[0].id,
+            currentUserId: validUserId,
           };
         }
       }
@@ -132,7 +161,7 @@ function loadInitialState(): PersistedState {
     progressMap: INITIAL_PROGRESS,
     notifications: INITIAL_NOTIFICATIONS,
     emailLogs: INITIAL_EMAIL_LOGS,
-    currentUserId: INITIAL_MEMBERS[0].id,
+    currentUserId: GUEST_MEMBER.id,
   };
 }
 
@@ -273,17 +302,6 @@ export default function App() {
     [notifPrefs.browserPushEnabled]
   );
 
-  const handleSwitchRoleUser = (role: UserRole) => {
-    if (role === 'guest') {
-      setState((prev) => ({ ...prev, currentUserId: GUEST_MEMBER.id }));
-      return;
-    }
-    const match = state.members.find((m) => m.role === role);
-    if (match) {
-      setState((prev) => ({ ...prev, currentUserId: match.id }));
-    }
-  };
-
   const handleOpenLoginModal = (prefillEmail?: string) => {
     setLoginInitialEmail(prefillEmail || '');
     setLoginModalOpen(true);
@@ -300,8 +318,8 @@ export default function App() {
       setActiveView('catalog');
     }
     setToast({
-      title: 'Đã chuyển sang vai trò Khách',
-      body: 'Bạn đang xem hệ thống ở chế độ Khách chưa có tài khoản.',
+      title: 'Đã đăng xuất',
+      body: 'Bạn đang xem website với tư cách Khách vãng lai.',
     });
     setTimeout(() => setToast(null), 3500);
   };
@@ -328,7 +346,7 @@ export default function App() {
       return {
         ok: false,
         message:
-          'Tài khoản này chưa có mật khẩu đăng nhập. Hãy bấm "Cấp mật khẩu tạm qua Email" để nhận mật khẩu.',
+          'Tài khoản này chưa được thiết lập mật khẩu đăng nhập. Vui lòng liên hệ Quản trị viên H2T để cấp mật khẩu tạm.',
       };
     }
     const valid = await verifyPassword(
@@ -339,16 +357,18 @@ export default function App() {
     if (!valid) {
       return {
         ok: false,
-        message:
-          'Mật khẩu chưa chính xác. Vui lòng kiểm tra lại mật khẩu trong Email hoặc bấm cấp mật khẩu tạm.',
+        message: 'Email hoặc mật khẩu chưa chính xác. Vui lòng kiểm tra lại.',
       };
     }
 
     setState((prev) => ({ ...prev, currentUserId: matched.id }));
-    if (
-      matched.role === 'student' &&
-      (activeView === 'admin' || activeView === 'instructor')
-    ) {
+    if (matched.role === 'admin') {
+      setActiveView('admin');
+    } else if (matched.role === 'instructor') {
+      setActiveView('instructor');
+    } else if (matched.role === 'affiliate') {
+      setActiveView('affiliate');
+    } else if (activeView === 'admin' || activeView === 'instructor' || activeView === 'affiliate') {
       setActiveView('classroom');
     }
     setToast({
@@ -365,36 +385,44 @@ export default function App() {
     };
   };
 
-  const handleRequestTempPassword = async (email: string) => {
-    const normalizedEmail = email.trim().toLowerCase();
-    const matched = state.members.find(
-      (m) => m.email.trim().toLowerCase() === normalizedEmail
-    );
-    if (!matched) {
-      return {
-        ok: false,
-        message: 'Không tìm thấy tài khoản đã đăng ký với Email này.',
-      };
-    }
+  const handleChangeMemberRole = (memberId: string, nextRole: UserRole) => {
+    if (currentUser.role !== 'admin') return;
+    if (memberId === currentUser.id) return;
+    setState((prev) => ({
+      ...prev,
+      members: prev.members.map((m) =>
+        m.id === memberId ? { ...m, role: nextRole } : m
+      ),
+    }));
+    const target = state.members.find((m) => m.id === memberId);
+    setToast({
+      title: 'Đã cập nhật phân quyền',
+      body: `${target?.name || 'Thành viên'} đã được phân bổ vai trò mới.`,
+    });
+    setTimeout(() => setToast(null), 3500);
+  };
+
+  const handleResetMemberPassword = async (memberId: string) => {
+    if (currentUser.role !== 'admin') return;
+    const target = state.members.find((m) => m.id === memberId);
+    if (!target) return;
     const tempPassword = generateTemporaryPassword();
     const salt = generateSalt();
     const hash = await hashPassword(tempPassword, salt);
     const nowIso = new Date().toISOString();
-
-    const tempEmailLog: EmailDispatchLog = {
+    const resetEmailLog: EmailDispatchLog = {
       id: `EML-${Date.now()}`,
-      toEmail: matched.email,
-      toName: matched.name,
-      subject: `[H2T Academy] Mật khẩu đăng nhập tạm thời cho tài khoản ${matched.email}`,
+      toEmail: target.email,
+      toName: target.name,
+      subject: `[H2T Academy] Mật khẩu đăng nhập tạm thời mới (${target.email})`,
       templateType: 'account_credentials',
-      htmlBody: `Xin chào ${matched.name},\n\nHệ thống H2T vừa cấp mật khẩu đăng nhập tạm thời theo yêu cầu của bạn:\n\n- Email đăng nhập: ${matched.email}\n- Mật khẩu tạm thời: ${tempPassword}\n\nVui lòng đăng nhập bằng mật khẩu tạm trên và đổi sang mật khẩu mới ngay sau khi đăng nhập.\n\nTrân trọng,\nThương hiệu Đào tạo H2T`,
+      htmlBody: `Xin chào ${target.name},\n\nQuản trị viên H2T vừa cấp lại mật khẩu đăng nhập tạm thời cho tài khoản của bạn:\n\n- Email đăng nhập: ${target.email}\n- Mật khẩu tạm thời: ${tempPassword}\n\nVui lòng đăng nhập và đổi sang mật khẩu mới ngay sau khi vào hệ thống.\n\nTrân trọng,\nThương hiệu Đào tạo H2T`,
       sentAt: nowIso,
     };
-
     setState((prev) => ({
       ...prev,
       members: prev.members.map((m) =>
-        m.id === matched.id
+        m.id === memberId
           ? {
               ...m,
               passwordHash: hash,
@@ -403,13 +431,13 @@ export default function App() {
             }
           : m
       ),
-      emailLogs: [tempEmailLog, ...prev.emailLogs],
+      emailLogs: [resetEmailLog, ...prev.emailLogs],
     }));
-
-    return {
-      ok: true,
-      message: `Đã gửi mật khẩu tạm tới ${matched.email}. Mở tab Hộp thư Email để lấy mật khẩu.`,
-    };
+    setToast({
+      title: `Đã cấp lại mật khẩu cho ${target.name}`,
+      body: `Kiểm tra chi tiết email cấp mật khẩu tạm trong mục Email tự động.`,
+    });
+    setTimeout(() => setToast(null), 4000);
   };
 
   const handleSubmitPasswordChange = async (payload: {
@@ -1552,8 +1580,8 @@ export default function App() {
         currentUser={currentUser}
         activeView={activeView}
         onSelectView={setActiveView}
-        onSwitchRoleUser={handleSwitchRoleUser}
         onOpenLoginModal={() => handleOpenLoginModal()}
+        onLogoutToGuest={handleLogoutToGuest}
         activeRefCode={activeRefCode}
         onClearRefCode={() => setActiveRefCode(null)}
         theme={theme}
@@ -1561,6 +1589,13 @@ export default function App() {
       />
 
       <main className="flex-1">
+        <Suspense
+          fallback={
+            <div className="max-w-[1240px] mx-auto px-4 sm:px-6 py-16 text-center text-xs text-slate-500 dark:text-slate-400">
+              Đang tải nội dung...
+            </div>
+          }
+        >
         {activeView === 'catalog' && (
           <CatalogView
             courses={state.courses}
@@ -1634,7 +1669,40 @@ export default function App() {
             </div>
           )}
 
-        {currentUser.role !== 'guest' && activeView === 'affiliate' && (
+        {currentUser.role !== 'guest' &&
+          ((activeView === 'affiliate' &&
+            currentUser.role !== 'affiliate' &&
+            currentUser.role !== 'admin') ||
+            (activeView === 'instructor' &&
+              currentUser.role !== 'instructor' &&
+              currentUser.role !== 'admin') ||
+            (activeView === 'admin' && currentUser.role !== 'admin')) && (
+            <div className="max-w-xl mx-auto px-4 py-16 text-center">
+              <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-8 space-y-4">
+                <div className="w-12 h-12 rounded-xl bg-red-50 dark:bg-red-950/60 border border-red-200 dark:border-red-800 text-red-700 dark:text-red-400 flex items-center justify-center mx-auto">
+                  <Lock className="w-6 h-6" aria-hidden="true" />
+                </div>
+                <h1 className="font-display text-xl font-bold text-slate-900 dark:text-white">
+                  Không đủ quyền truy cập khu vực này
+                </h1>
+                <p className="text-sm text-slate-600 dark:text-slate-400 leading-relaxed">
+                  Tài khoản của bạn không được phân bổ quyền truy cập trang này. Vui lòng liên hệ Quản trị viên nếu bạn cần được cấp quyền phù hợp.
+                </p>
+                <div className="flex flex-wrap items-center justify-center gap-3 pt-2">
+                  <button
+                    type="button"
+                    onClick={() => setActiveView('catalog')}
+                    className="px-5 py-2.5 min-h-[42px] bg-blue-700 hover:bg-blue-800 dark:bg-blue-600 dark:hover:bg-blue-500 text-white text-sm font-semibold rounded-lg cursor-pointer"
+                  >
+                    Quay lại Trang Khóa học
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+
+        {(currentUser.role === 'affiliate' || currentUser.role === 'admin') &&
+          activeView === 'affiliate' && (
           <AffiliateDashboard
             currentUser={currentUser}
             courses={state.courses}
@@ -1660,7 +1728,8 @@ export default function App() {
           />
         )}
 
-        {currentUser.role !== 'guest' && activeView === 'instructor' && (
+        {(currentUser.role === 'instructor' || currentUser.role === 'admin') &&
+          activeView === 'instructor' && (
           <InstructorDashboard
             currentUser={currentUser}
             courses={state.courses}
@@ -1680,7 +1749,7 @@ export default function App() {
           />
         )}
 
-        {currentUser.role !== 'guest' && activeView === 'admin' && (
+        {currentUser.role === 'admin' && activeView === 'admin' && (
           <AdminDashboard
             members={state.members}
             courses={state.courses}
@@ -1689,6 +1758,7 @@ export default function App() {
             taxSettings={state.taxSettings}
             paymentSettings={state.paymentSettings}
             emailLogs={state.emailLogs}
+            currentAdminId={currentUser.id}
             onUpdateTaxSettings={(next) =>
               setState((prev) => ({ ...prev, taxSettings: next }))
             }
@@ -1696,7 +1766,8 @@ export default function App() {
               setState((prev) => ({ ...prev, paymentSettings: next }))
             }
             onApproveTransaction={handleApproveTransaction}
-            onToggleMemberStatus={(memberId) =>
+            onToggleMemberStatus={(memberId) => {
+              if (memberId === currentUser.id) return;
               setState((prev) => ({
                 ...prev,
                 members: prev.members.map((m) =>
@@ -1707,18 +1778,10 @@ export default function App() {
                       }
                     : m
                 ),
-              }))
-            }
-            onSwitchActiveMember={(memberId) => {
-              setState((prev) => ({ ...prev, currentUserId: memberId }));
-              setToast({
-                title: 'Đã chuyển phiên đăng nhập',
-                body: `Đang trải nghiệm với tư cách ${
-                  state.members.find((m) => m.id === memberId)?.name || 'Thành viên'
-                }.`,
-              });
-              setTimeout(() => setToast(null), 3500);
+              }));
             }}
+            onChangeMemberRole={handleChangeMemberRole}
+            onResetMemberPassword={handleResetMemberPassword}
             onAddMember={async (payload) => {
               const code =
                 payload.name
@@ -1778,6 +1841,7 @@ export default function App() {
             onOpenClassroom={(id) => handleOpenClassroom(id)}
           />
         )}
+        </Suspense>
       </main>
 
       {/* Quiet Editorial Footer */}
@@ -1824,28 +1888,32 @@ export default function App() {
 
       {/* Checkout Modal */}
       {checkoutCourse && (
-        <CheckoutModal
-          course={checkoutCourse}
-          allCourses={state.courses}
-          members={state.members}
-          currentUser={currentUser}
-          taxSettings={state.taxSettings}
-          paymentSettings={state.paymentSettings}
-          initialAffiliateCode={activeRefCode}
-          onClose={() => setCheckoutCourse(null)}
-          onCompletePayment={handleCompletePayment}
-          onOpenClassroom={(courseId) => handleOpenClassroom(courseId)}
-          onViewEInvoice={(tx) => setEInvoiceTx(tx)}
-          onOpenLoginWithEmail={(email) => handleOpenLoginModal(email)}
-        />
+        <Suspense fallback={null}>
+          <CheckoutModal
+            course={checkoutCourse}
+            allCourses={state.courses}
+            members={state.members}
+            currentUser={currentUser}
+            taxSettings={state.taxSettings}
+            paymentSettings={state.paymentSettings}
+            initialAffiliateCode={activeRefCode}
+            onClose={() => setCheckoutCourse(null)}
+            onCompletePayment={handleCompletePayment}
+            onOpenClassroom={(courseId) => handleOpenClassroom(courseId)}
+            onViewEInvoice={(tx) => setEInvoiceTx(tx)}
+            onOpenLoginWithEmail={(email) => handleOpenLoginModal(email)}
+          />
+        </Suspense>
       )}
 
       {/* E-Invoice Modal */}
       {eInvoiceTx && (
-        <EInvoiceModal
-          transaction={eInvoiceTx}
-          onClose={() => setEInvoiceTx(null)}
-        />
+        <Suspense fallback={null}>
+          <EInvoiceModal
+            transaction={eInvoiceTx}
+            onClose={() => setEInvoiceTx(null)}
+          />
+        </Suspense>
       )}
 
       {/* Account & Push Notification Slide-Over Drawer */}
@@ -1853,15 +1921,10 @@ export default function App() {
         open={accountDrawerOpen}
         onClose={() => setAccountDrawerOpen(false)}
         currentUser={currentUser}
-        members={state.members}
         notifications={state.notifications}
         prefs={notifPrefs}
         theme={theme}
         onToggleTheme={handleToggleTheme}
-        onSwitchMember={(memberId) =>
-          setState((prev) => ({ ...prev, currentUserId: memberId }))
-        }
-        onOpenLoginModal={() => handleOpenLoginModal()}
         onOpenChangePassword={() => setChangePasswordModalOpen(true)}
         onLogoutToGuest={handleLogoutToGuest}
         onMarkAllRead={() =>
@@ -1898,14 +1961,8 @@ export default function App() {
       <LoginModal
         open={loginModalOpen}
         initialEmail={loginInitialEmail}
-        members={state.members}
-        emailLogs={state.emailLogs}
         onClose={() => setLoginModalOpen(false)}
         onLoginWithCredentials={handleLoginWithCredentials}
-        onRequestTempPassword={handleRequestTempPassword}
-        onQuickSwitchMember={(memberId) =>
-          setState((prev) => ({ ...prev, currentUserId: memberId }))
-        }
         onGoToCatalog={() => setActiveView('catalog')}
       />
 

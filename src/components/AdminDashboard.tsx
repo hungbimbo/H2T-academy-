@@ -8,6 +8,7 @@ import {
   CreditCard,
   Download,
   FileText,
+  KeyRound,
   Mail,
   Pencil,
   Play,
@@ -16,7 +17,6 @@ import {
   Send,
   ShieldCheck,
   Trash2,
-  UserCheck,
   Webhook,
 } from 'lucide-react';
 import {
@@ -54,9 +54,11 @@ interface AdminDashboardProps {
   emailLogs: EmailDispatchLog[];
   onUpdateTaxSettings: (next: TaxSettings) => void;
   onUpdatePaymentSettings: (next: PaymentSettings) => void;
+  currentAdminId: string;
   onApproveTransaction: (txId: string) => void;
   onToggleMemberStatus: (memberId: string) => void;
-  onSwitchActiveMember: (memberId: string) => void;
+  onChangeMemberRole: (memberId: string, nextRole: UserRole) => void;
+  onResetMemberPassword: (memberId: string) => void;
   onAddMember: (payload: { name: string; email: string; phone: string; role: UserRole }) => void;
   onSendProgressEmailBatch: () => void;
   onSaveCourse: (course: Course, isNew: boolean) => void;
@@ -208,9 +210,11 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   emailLogs,
   onUpdateTaxSettings,
   onUpdatePaymentSettings,
+  currentAdminId,
   onApproveTransaction,
   onToggleMemberStatus,
-  onSwitchActiveMember,
+  onChangeMemberRole,
+  onResetMemberPassword,
   onAddMember,
   onSendProgressEmailBatch,
   onSaveCourse,
@@ -1801,8 +1805,21 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                         <p className="font-semibold text-slate-900 dark:text-slate-100">{m.name}</p>
                         <p className="text-slate-500 dark:text-slate-400">{m.email} · {m.phone}</p>
                       </td>
-                      <td className="py-3 px-4 text-slate-800 dark:text-slate-200 font-medium">
-                        {getRoleLabel(m.role)}
+                      <td className="py-3 px-4">
+                        <select
+                          aria-label={`Phân bổ vai trò cho ${m.name}`}
+                          value={m.role}
+                          disabled={m.id === currentAdminId}
+                          onChange={(e) =>
+                            onChangeMemberRole(m.id, e.target.value as UserRole)
+                          }
+                          className="px-2.5 py-1.5 bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-lg text-xs font-medium text-slate-900 dark:text-slate-100 disabled:opacity-60"
+                        >
+                          <option value="student">Học viên</option>
+                          <option value="instructor">Giảng viên</option>
+                          <option value="affiliate">Cộng tác viên</option>
+                          <option value="admin">Quản trị viên</option>
+                        </select>
                       </td>
                       <td className="py-3 px-4 font-mono text-slate-700 dark:text-slate-300">{m.affiliateCode}</td>
                       <td className="py-3 px-4 text-right font-mono tabular-nums text-slate-900 dark:text-slate-100">
@@ -1823,19 +1840,21 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                       <td className="py-3 px-4 text-right whitespace-nowrap space-x-3">
                         <button
                           type="button"
-                          onClick={() => onSwitchActiveMember(m.id)}
+                          onClick={() => onResetMemberPassword(m.id)}
                           className="text-blue-700 dark:text-blue-400 hover:underline font-semibold cursor-pointer inline-flex items-center gap-1"
                         >
-                          <UserCheck className="w-3.5 h-3.5" aria-hidden="true" />
-                          <span>Đăng nhập thử</span>
+                          <KeyRound className="w-3.5 h-3.5" aria-hidden="true" />
+                          <span>Cấp lại MK</span>
                         </button>
-                        <button
-                          type="button"
-                          onClick={() => onToggleMemberStatus(m.id)}
-                          className="text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 underline cursor-pointer"
-                        >
-                          {m.status === 'active' ? 'Tạm khóa' : 'Mở khóa'}
-                        </button>
+                        {m.id !== currentAdminId && (
+                          <button
+                            type="button"
+                            onClick={() => onToggleMemberStatus(m.id)}
+                            className="text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 underline cursor-pointer"
+                          >
+                            {m.status === 'active' ? 'Tạm khóa' : 'Mở khóa'}
+                          </button>
+                        )}
                       </td>
                     </tr>
                   ))}

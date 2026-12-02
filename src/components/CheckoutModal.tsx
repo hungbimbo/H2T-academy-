@@ -172,7 +172,7 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
   const [completedTx, setCompletedTx] = useState<Transaction | null>(null);
   const [provisionedAccountEmail, setProvisionedAccountEmail] = useState<string | undefined>(undefined);
   const [dispatchedEmail, setDispatchedEmail] = useState<EmailDispatchLog | undefined>(undefined);
-  const [showEmailPreview, setShowEmailPreview] = useState<boolean>(false);
+  const [showEmailPreview, setShowEmailPreview] = useState<boolean>(true);
 
   const subtotal = course.priceVND;
   const normalizedRef = affiliateCode.trim().toUpperCase();

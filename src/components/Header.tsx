@@ -6,12 +6,13 @@ import {
   GraduationCap,
   LayoutDashboard,
   LogIn,
+  LogOut,
   Moon,
   ShieldCheck,
   Sun,
   User,
 } from 'lucide-react';
-import { Member, UserRole, ViewTab } from '../types';
+import { Member, ViewTab } from '../types';
 import { getRoleLabel } from '../utils/format';
 import { H2TLogo } from './H2TLogo';
 
@@ -24,14 +25,6 @@ interface HeaderProps {
   onOpenLoginModal: () => void;
 }
 
-const NAV_ITEMS: { id: ViewTab; label: string }[] = [
-  { id: 'catalog', label: 'Khóa học' },
-  { id: 'classroom', label: 'Phòng học' },
-  { id: 'affiliate', label: 'Affiliate' },
-  { id: 'transactions', label: 'Giao dịch' },
-  { id: 'admin', label: 'Quản trị' },
-];
-
 export const Header: React.FC<HeaderProps> = ({
   activeView,
   onSelectView,
@@ -40,6 +33,24 @@ export const Header: React.FC<HeaderProps> = ({
   onOpenAccountDrawer,
   onOpenLoginModal,
 }) => {
+  const navItems: { id: ViewTab; label: string }[] = [
+    { id: 'catalog', label: 'Khóa học' },
+    { id: 'classroom', label: 'Phòng học' },
+  ];
+
+  if (currentUser.role === 'affiliate' || currentUser.role === 'admin') {
+    navItems.push({ id: 'affiliate', label: 'Affiliate' });
+  }
+  if (currentUser.role !== 'guest') {
+    navItems.push({ id: 'transactions', label: 'Giao dịch' });
+  }
+  if (currentUser.role === 'instructor') {
+    navItems.push({ id: 'instructor', label: 'Giảng dạy' });
+  }
+  if (currentUser.role === 'admin') {
+    navItems.push({ id: 'admin', label: 'Quản trị' });
+  }
+
   return (
     <>
       <header className="sticky top-0 z-40 bg-white/95 dark:bg-slate-900/95 backdrop-blur-sm border-b border-slate-200 dark:border-slate-800 no-print transition-colors duration-150">
@@ -54,15 +65,13 @@ export const Header: React.FC<HeaderProps> = ({
             <H2TLogo size="sm" />
           </button>
 
-          {/* Zone 2: 5 concise single-line text navigation links */}
+          {/* Zone 2: Role-scoped single-line text navigation links */}
           <nav
             aria-label="Điều hướng chính"
             className="hidden md:flex items-center gap-7 text-sm font-medium text-slate-600 dark:text-slate-400"
           >
-            {NAV_ITEMS.map((item) => {
-              const isActive =
-                activeView === item.id ||
-                (item.id === 'admin' && activeView === 'instructor');
+            {navItems.map((item) => {
+              const isActive = activeView === item.id;
               return (
                 <button
                   key={item.id}
@@ -116,79 +125,41 @@ export const Header: React.FC<HeaderProps> = ({
         </div>
       </header>
 
-      {/* Mobile Bottom Navigation (56px height, well below 15% mobile viewport cap) */}
+      {/* Mobile Bottom Navigation */}
       <nav
         aria-label="Điều hướng di động"
-        className="md:hidden fixed bottom-0 inset-x-0 z-40 h-14 bg-white dark:bg-slate-900 border-t border-slate-200 dark:border-slate-800 grid grid-cols-5 no-print"
+        className="md:hidden fixed bottom-0 inset-x-0 z-40 h-14 bg-white dark:bg-slate-900 border-t border-slate-200 dark:border-slate-800 flex items-stretch justify-around no-print"
       >
-        <button
-          type="button"
-          onClick={() => onSelectView('catalog')}
-          className={`flex flex-col items-center justify-center gap-0.5 text-[11px] font-medium ${
-            activeView === 'catalog'
-              ? 'text-blue-700 dark:text-blue-400'
-              : 'text-slate-600 dark:text-slate-400'
-          }`}
-        >
-          <BookOpen className="w-4 h-4" aria-hidden="true" />
-          <span className="whitespace-nowrap">Khóa học</span>
-        </button>
-        <button
-          type="button"
-          onClick={() => onSelectView('classroom')}
-          className={`flex flex-col items-center justify-center gap-0.5 text-[11px] font-medium ${
-            activeView === 'classroom'
-              ? 'text-blue-700 dark:text-blue-400'
-              : 'text-slate-600 dark:text-slate-400'
-          }`}
-        >
-          <GraduationCap className="w-4 h-4" aria-hidden="true" />
-          <span className="whitespace-nowrap">Phòng học</span>
-        </button>
-        <button
-          type="button"
-          onClick={() => onSelectView('affiliate')}
-          className={`flex flex-col items-center justify-center gap-0.5 text-[11px] font-medium ${
-            activeView === 'affiliate'
-              ? 'text-blue-700 dark:text-blue-400'
-              : 'text-slate-600 dark:text-slate-400'
-          }`}
-        >
-          <Briefcase className="w-4 h-4" aria-hidden="true" />
-          <span className="whitespace-nowrap">Affiliate</span>
-        </button>
-        <button
-          type="button"
-          onClick={() => onSelectView('transactions')}
-          className={`flex flex-col items-center justify-center gap-0.5 text-[11px] font-medium ${
-            activeView === 'transactions'
-              ? 'text-blue-700 dark:text-blue-400'
-              : 'text-slate-600 dark:text-slate-400'
-          }`}
-        >
-          <CreditCard className="w-4 h-4" aria-hidden="true" />
-          <span className="whitespace-nowrap">Giao dịch</span>
-        </button>
-        <button
-          type="button"
-          onClick={() =>
-            onSelectView(currentUser.role === 'instructor' ? 'instructor' : 'admin')
-          }
-          className={`flex flex-col items-center justify-center gap-0.5 text-[11px] font-medium ${
-            activeView === 'admin' || activeView === 'instructor'
-              ? 'text-blue-700 dark:text-blue-400'
-              : 'text-slate-600 dark:text-slate-400'
-          }`}
-        >
-          {currentUser.role === 'instructor' ? (
-            <LayoutDashboard className="w-4 h-4" aria-hidden="true" />
-          ) : (
-            <ShieldCheck className="w-4 h-4" aria-hidden="true" />
-          )}
-          <span className="whitespace-nowrap">
-            {currentUser.role === 'instructor' ? 'Giảng dạy' : 'Quản trị'}
-          </span>
-        </button>
+        {navItems.map((item) => {
+          const isActive = activeView === item.id;
+          const Icon =
+            item.id === 'catalog'
+              ? BookOpen
+              : item.id === 'classroom'
+              ? GraduationCap
+              : item.id === 'affiliate'
+              ? Briefcase
+              : item.id === 'transactions'
+              ? CreditCard
+              : item.id === 'instructor'
+              ? LayoutDashboard
+              : ShieldCheck;
+          return (
+            <button
+              key={item.id}
+              type="button"
+              onClick={() => onSelectView(item.id)}
+              className={`flex-1 flex flex-col items-center justify-center gap-0.5 text-[11px] font-medium ${
+                isActive
+                  ? 'text-blue-700 dark:text-blue-400'
+                  : 'text-slate-600 dark:text-slate-400'
+              }`}
+            >
+              <Icon className="w-4 h-4" aria-hidden="true" />
+              <span className="whitespace-nowrap">{item.label}</span>
+            </button>
+          );
+        })}
       </nav>
     </>
   );
@@ -198,8 +169,8 @@ export const WorkspaceRoleBar: React.FC<{
   currentUser: Member;
   activeView: ViewTab;
   onSelectView: (view: ViewTab) => void;
-  onSwitchRoleUser: (role: UserRole) => void;
   onOpenLoginModal: () => void;
+  onLogoutToGuest: () => void;
   activeRefCode: string | null;
   onClearRefCode: () => void;
   theme: 'light' | 'dark';
@@ -208,68 +179,47 @@ export const WorkspaceRoleBar: React.FC<{
   currentUser,
   activeView,
   onSelectView,
-  onSwitchRoleUser,
   onOpenLoginModal,
+  onLogoutToGuest,
   activeRefCode,
   onClearRefCode,
   theme,
   onToggleTheme,
 }) => {
-  const roles: { role: UserRole; label: string; view: ViewTab }[] = [
-    { role: 'guest', label: 'Khách', view: 'catalog' },
-    { role: 'student', label: 'Học viên', view: 'classroom' },
-    { role: 'instructor', label: 'Giảng viên', view: 'instructor' },
-    { role: 'affiliate', label: 'Cộng tác viên', view: 'affiliate' },
-    { role: 'admin', label: 'Quản trị viên', view: 'admin' },
-  ];
-
   return (
     <div className="bg-slate-100/80 dark:bg-slate-900/80 border-b border-slate-200 dark:border-slate-800 no-print transition-colors duration-150">
       <div className="max-w-[1240px] mx-auto px-4 sm:px-6 py-2 flex flex-wrap items-center justify-between gap-3 text-xs">
-        <div className="flex flex-wrap items-center gap-2">
-          <span className="text-slate-500 dark:text-slate-400 font-medium">Chế độ xem vai trò:</span>
-          <div className="inline-flex flex-wrap items-center gap-1 p-0.5 bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg">
-            {roles.map((r) => {
-              const selected = currentUser.role === r.role;
-              return (
-                <button
-                  key={r.role}
-                  type="button"
-                  onClick={() => {
-                    onSwitchRoleUser(r.role);
-                    if (
-                      activeView !== 'catalog' &&
-                      !(r.role === 'guest' && activeView === 'classroom')
-                    ) {
-                      onSelectView(r.view);
-                    }
-                  }}
-                  className={`px-2.5 py-1 rounded-md font-medium whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
-                    selected
-                      ? 'bg-slate-900 text-white dark:bg-blue-600 dark:text-white'
-                      : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
-                  }`}
-                >
-                  {r.label}
-                </button>
-              );
-            })}
-          </div>
-          <span className="hidden sm:inline text-slate-400 dark:text-slate-600">·</span>
+        <div className="flex flex-wrap items-center gap-2.5">
           {currentUser.role === 'guest' ? (
             <span className="inline-flex items-center gap-2 text-slate-600 dark:text-slate-400">
-              <span>Chưa có tài khoản</span>
+              <span>Khách vãng lai · Chưa đăng nhập</span>
+              <span aria-hidden="true" className="text-slate-300 dark:text-slate-700">·</span>
               <button
                 type="button"
                 onClick={onOpenLoginModal}
                 className="font-semibold text-blue-700 dark:text-blue-400 hover:underline cursor-pointer"
               >
-                Đăng nhập ngay
+                Đăng nhập bằng Email
               </button>
             </span>
           ) : (
-            <span className="hidden sm:inline text-slate-600 dark:text-slate-400">
-              Đang đăng nhập: <strong className="font-semibold text-slate-900 dark:text-slate-100">{currentUser.name}</strong> ({getRoleLabel(currentUser.role)})
+            <span className="inline-flex items-center gap-2.5 text-slate-600 dark:text-slate-400">
+              <span>
+                Đang đăng nhập:{' '}
+                <strong className="font-semibold text-slate-900 dark:text-slate-100">
+                  {currentUser.name}
+                </strong>{' '}
+                ({getRoleLabel(currentUser.role)})
+              </span>
+              <span aria-hidden="true" className="text-slate-300 dark:text-slate-700">·</span>
+              <button
+                type="button"
+                onClick={onLogoutToGuest}
+                className="inline-flex items-center gap-1 font-semibold text-red-700 dark:text-red-400 hover:underline cursor-pointer"
+              >
+                <LogOut className="w-3 h-3" aria-hidden="true" />
+                <span>Đăng xuất</span>
+              </button>
             </span>
           )}
         </div>
