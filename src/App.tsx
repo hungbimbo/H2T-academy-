@@ -75,21 +75,45 @@ function loadInitialState(): PersistedState {
       if (raw) {
         const parsed = JSON.parse(raw) as Partial<PersistedState>;
         if (parsed.members?.length && parsed.courses?.length) {
+          const defaultAdminSeed = INITIAL_MEMBERS.find((m) => m.id === 'MEM-104');
+          const migratedMembers = parsed.members.map((m) => {
+            if (
+              m.id === 'MEM-104' &&
+              defaultAdminSeed &&
+              m.email === 'hoangnam.admin@h2t.edu.vn' &&
+              !m.passwordHash
+            ) {
+              return {
+                ...m,
+                name: defaultAdminSeed.name,
+                email: defaultAdminSeed.email,
+                passwordSalt: defaultAdminSeed.passwordSalt,
+                passwordHash: defaultAdminSeed.passwordHash,
+                mustChangePassword: false,
+              };
+            }
+            return m;
+          });
+          const mergedPaymentSettings = {
+            ...INITIAL_PAYMENT_SETTINGS,
+            ...(parsed.paymentSettings ?? {}),
+          };
+          if (mergedPaymentSettings.adminNotificationEmail === 'hoangnam.admin@h2t.edu.vn') {
+            mergedPaymentSettings.adminNotificationEmail =
+              INITIAL_PAYMENT_SETTINGS.adminNotificationEmail;
+          }
           return {
-            members: parsed.members,
+            members: migratedMembers,
             courses: parsed.courses,
             articles: Array.isArray(parsed.articles) ? parsed.articles : INITIAL_ARTICLES,
             transactions: parsed.transactions ?? INITIAL_TRANSACTIONS,
             payouts: parsed.payouts ?? INITIAL_PAYOUTS,
             taxSettings: parsed.taxSettings ?? INITIAL_TAX_SETTINGS,
-            paymentSettings: {
-              ...INITIAL_PAYMENT_SETTINGS,
-              ...(parsed.paymentSettings ?? {}),
-            },
+            paymentSettings: mergedPaymentSettings,
             progressMap: parsed.progressMap ?? INITIAL_PROGRESS,
             notifications: parsed.notifications ?? INITIAL_NOTIFICATIONS,
             emailLogs: parsed.emailLogs ?? INITIAL_EMAIL_LOGS,
-            currentUserId: parsed.currentUserId ?? parsed.members[0].id,
+            currentUserId: parsed.currentUserId ?? migratedMembers[0].id,
           };
         }
       }

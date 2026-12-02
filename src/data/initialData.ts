@@ -38,7 +38,7 @@ export const INITIAL_PAYMENT_SETTINGS: PaymentSettings = {
   gatewayProvider: 'vietqr_sepay',
   webhookEndpoint: 'https://api.h2t.edu.vn/webhooks/payment-callback',
   transferNotePrefix: 'TT-H2T',
-  adminNotificationEmail: 'hoangnam.admin@h2t.edu.vn',
+  adminNotificationEmail: 'haohsingvietnam@gmail.com',
   emailSenderName: 'H2T Academy <no-reply@h2t.edu.vn>',
 };
 
@@ -131,8 +131,8 @@ export const INITIAL_MEMBERS: Member[] = [
   },
   {
     id: 'MEM-104',
-    name: 'Phạm Hoàng Nam',
-    email: 'hoangnam.admin@h2t.edu.vn',
+    name: 'Admin',
+    email: 'haohsingvietnam@gmail.com',
     phone: '0903 118 900',
     role: 'admin',
     status: 'active',
@@ -143,6 +143,9 @@ export const INITIAL_MEMBERS: Member[] = [
     totalWithdrawnVND: 0,
     totalSpentVND: 0,
     enrolledCourseIds: ['CRS-01', 'CRS-02', 'CRS-03', 'CRS-04', 'CRS-05', 'CRS-06'],
+    passwordSalt: '2b13787f5f7b12ccd9ed9654a5a73dfe',
+    passwordHash: '2dedf9eb18bc16a5016cff4384521a0f04e760916814d635bd98ed2c34cd67ad',
+    mustChangePassword: false,
   },
 ];
 
