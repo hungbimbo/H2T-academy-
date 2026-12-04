@@ -69,7 +69,8 @@ import {
   hashPassword,
   verifyPassword,
 } from './utils/auth';
-import { formatNumberVN, formatVND, getPaymentMethodLabel } from './utils/format';
+import { formatNumberVN, formatVND } from './utils/format';
+import { deleteLessonVideo } from './utils/mediaStorage';
 
 const STORAGE_KEY = 'h2t_fbads_state_v4';
 
@@ -116,6 +117,7 @@ function loadInitialState(): PersistedState {
           const mergedPaymentSettings = {
             ...INITIAL_PAYMENT_SETTINGS,
             ...(parsed.paymentSettings ?? {}),
+            autoApproveOrders: false,
           };
           if (mergedPaymentSettings.adminNotificationEmail === 'hoangnam.admin@h2t.edu.vn') {
             mergedPaymentSettings.adminNotificationEmail =
@@ -440,6 +442,47 @@ export default function App() {
     setTimeout(() => setToast(null), 4000);
   };
 
+  const handleResetMemberDevices = (memberId: string) => {
+    if (currentUser.role !== 'admin') return;
+    const target = state.members.find((m) => m.id === memberId);
+    setState((prev) => ({
+      ...prev,
+      members: prev.members.map((m) =>
+        m.id === memberId ? { ...m, registeredDeviceIds: [] } : m
+      ),
+    }));
+    setToast({
+      title: `Đã đặt lại thiết bị cho ${target?.name || 'thành viên'}`,
+      body: 'Học viên có thể đăng nhập lại tối đa 2 thiết bị mới.',
+    });
+    setTimeout(() => setToast(null), 3500);
+  };
+
+  const handleApprovePayout = (payoutId: string) => {
+    if (currentUser.role !== 'admin') return;
+    const nowIso = new Date().toISOString();
+    const target = state.payouts.find((p) => p.id === payoutId);
+    if (!target || target.status !== 'processing') return;
+    setState((prev) => ({
+      ...prev,
+      payouts: prev.payouts.map((p) =>
+        p.id === payoutId ? { ...p, status: 'completed', paidAt: nowIso } : p
+      ),
+      members: prev.members.map((m) =>
+        m.id === target.affiliateId
+          ? { ...m, totalWithdrawnVND: m.totalWithdrawnVND + target.netAmountVND }
+          : m
+      ),
+    }));
+    dispatchNotification({
+      userId: target.affiliateId,
+      title: `Đã chi trả hoa hồng ${formatVND(target.netAmountVND)}`,
+      body: `Yêu cầu rút tiền về ${target.destination} đã được Quản trị viên duyệt và thanh toán.`,
+      category: 'affiliate',
+      targetView: 'affiliate',
+    });
+  };
+
   const handleSubmitPasswordChange = async (payload: {
     currentPassword?: string;
     newPassword: string;
@@ -497,6 +540,8 @@ export default function App() {
     paymentMethod: PaymentMethod;
     bankSelected?: string;
     affiliateCode?: string;
+    paymentProofImageUrl?: string;
+    paymentProofNote?: string;
     eInvoiceRequest?: Omit<
       EInvoiceInfo,
       'invoiceSerial' | 'invoiceNumber' | 'taxAuthorityCode' | 'issuedAt'
@@ -526,10 +571,6 @@ export default function App() {
     const vatAmountVND = Math.round((taxableBase * vatRate) / 100);
     const totalVND = taxableBase + vatAmountVND;
 
-    const affiliatePartner = validRef
-      ? state.members.find((m) => m.affiliateCode.toUpperCase() === validRef)
-      : undefined;
-
     const adminUser = state.members.find((m) => m.role === 'admin');
 
     const affiliateCommissionVND = validRef
@@ -551,7 +592,6 @@ export default function App() {
         }
       : undefined;
 
-    const isAutoApproved = state.paymentSettings.autoApproveOrders;
     const normalizedBuyerEmail = payload.buyerEmail.trim().toLowerCase();
     const matchedByEmail = state.members.find(
       (m) => m.email.trim().toLowerCase() === normalizedBuyerEmail
@@ -562,50 +602,7 @@ export default function App() {
         ? state.members.find((m) => m.id === currentUser.id)
         : undefined);
 
-    let provisionedMember: Member | undefined;
-    let tempPasswordForEmail: string | undefined;
-
-    if (isAutoApproved && !existingTargetMember) {
-      tempPasswordForEmail = generateTemporaryPassword();
-      const salt = generateSalt();
-      const hash = await hashPassword(tempPasswordForEmail, salt);
-      const refBase =
-        payload.buyerName
-          .normalize('NFD')
-          .replace(/[\u0300-\u036f]/g, '')
-          .replace(/[^a-zA-Z0-9]/g, '')
-          .toUpperCase()
-          .slice(0, 6) || 'HOCVIEN';
-      const unlockedIds = Array.from(
-        new Set(
-          [payload.course.id, payload.bonusCourse?.id].filter(Boolean) as string[]
-        )
-      );
-
-      provisionedMember = {
-        id: `MEM-${Date.now().toString().slice(-5)}`,
-        name: payload.buyerName,
-        email: payload.buyerEmail,
-        phone: payload.buyerPhone,
-        role: 'student',
-        status: 'active',
-        joinedAt: nowIso,
-        affiliateCode: `${refBase}${String(randomDigits).slice(-2)}`,
-        points: 0,
-        pendingCommissionVND: 0,
-        totalWithdrawnVND: 0,
-        totalSpentVND: totalVND,
-        enrolledCourseIds: unlockedIds,
-        studyAccessCodes: [studyAccessCode],
-        passwordHash: hash,
-        passwordSalt: salt,
-        mustChangePassword: true,
-      };
-    }
-
-    const resolvedBuyerId = provisionedMember
-      ? provisionedMember.id
-      : existingTargetMember
+    const resolvedBuyerId = existingTargetMember
       ? existingTargetMember.id
       : GUEST_MEMBER.id;
 
@@ -629,7 +626,10 @@ export default function App() {
       totalVND,
       paymentMethod: payload.paymentMethod,
       bankSelected: payload.bankSelected,
-      status: isAutoApproved ? 'completed' : 'pending',
+      status: 'pending',
+      paymentProofImageUrl: payload.paymentProofImageUrl,
+      paymentProofUploadedAt: payload.paymentProofImageUrl ? nowIso : undefined,
+      paymentProofNote: payload.paymentProofNote?.trim() || undefined,
       affiliateCode: validRef,
       affiliateCommissionVND,
       affiliatePointsAwarded,
@@ -639,57 +639,6 @@ export default function App() {
     };
 
     const extraEmails: EmailDispatchLog[] = [];
-
-    if (isAutoApproved) {
-      const credentialsSection = tempPasswordForEmail
-        ? `\n\nThông tin đăng nhập tài khoản học viên mới:\n- Email đăng nhập: ${payload.buyerEmail}\n- Mật khẩu tạm thời: ${tempPasswordForEmail}\n(Lưu ý: Hãy đăng nhập và đổi sang mật khẩu riêng của bạn ngay sau lần đăng nhập đầu tiên.)`
-        : '';
-
-      extraEmails.push({
-        id: `EML-${Date.now()}`,
-        toEmail: payload.buyerEmail,
-        toName: payload.buyerName,
-        subject: tempPasswordForEmail
-          ? `[H2T Academy] Tài khoản, Mật khẩu & Mã học (${studyAccessCode}) · ${orderCode}`
-          : `[H2T Academy] Mã học vào lớp (${studyAccessCode}) & Xác nhận thanh toán ${orderCode}`,
-        templateType: tempPasswordForEmail
-          ? 'account_credentials'
-          : eInvoice
-          ? 'vat_einvoice'
-          : 'enrollment_confirmation',
-        orderCode,
-        htmlBody: `Xin chào ${payload.buyerName},\n\nThanh toán qua ${getPaymentMethodLabel(
-          payload.paymentMethod
-        )} cho khóa học "${payload.course.title}" tại H2T đã được xác nhận thành công.\n\n- Mã học vào lớp: ${studyAccessCode}\n- Mã thanh toán: ${payload.paymentReferenceCode}\n- SĐT đăng ký: ${payload.buyerPhone}\n- Khóa học chính: ${payload.course.title}${
-          payload.bonusCourse
-            ? `\n- Khóa học tặng kèm miễn phí (mã giới thiệu ${validRef}): ${payload.bonusCourse.title}`
-            : ''
-        }\n- Tổng thanh toán (gồm VAT ${vatRate}%): ${formatVND(totalVND)}${
-          eInvoice
-            ? `\n- Hóa đơn điện tử: Ký hiệu ${eInvoice.invoiceSerial} · Số ${eInvoice.invoiceNumber} · Mã CQT ${eInvoice.taxAuthorityCode}`
-            : ''
-        }${credentialsSection}\n\nHãy đăng nhập bằng Email và nhập mã học "${studyAccessCode}" tại Phòng học.\nLưu ý lộ trình: Bạn cần hoàn thành hết Phần 1 để mở khóa Phần 2 của khóa học.\n\nTrân trọng,\nThương hiệu Đào tạo H2T`,
-        sentAt: nowIso,
-      });
-
-      if (affiliatePartner) {
-        extraEmails.push({
-          id: `EML-${Date.now() + 1}`,
-          toEmail: affiliatePartner.email,
-          toName: affiliatePartner.name,
-          subject: `[H2T Affiliate] Học viên mới ${payload.buyerName} cần chăm sóc & hỗ trợ (${validRef})`,
-          templateType: 'affiliate_commission',
-          orderCode,
-          htmlBody: `Xin chào ${affiliatePartner.name},\n\nCó học viên mới vừa đăng ký thành công qua mã giới thiệu ${validRef} của bạn. Vui lòng chủ động liên hệ chăm sóc và hỗ trợ học viên vào học:\n\n- Họ tên học viên: ${payload.buyerName}\n- Số điện thoại: ${payload.buyerPhone}\n- Email: ${payload.buyerEmail}\n- Khóa học đăng ký: ${payload.course.title}${
-            payload.bonusCourse ? `\n- Khóa học tặng kèm: ${payload.bonusCourse.title}` : ''
-          }\n- Mã học đã cấp: ${studyAccessCode}\n- Hoa hồng ghi nhận: ${formatVND(
-            affiliateCommissionVND
-          )} (+${affiliatePointsAwarded} điểm)\n\nBạn có thể cập nhật trạng thái chăm sóc trong Bảng điều khiển Cộng tác viên.`,
-          sentAt: nowIso,
-        });
-      }
-    }
-
     const adminNotifyEmail = (
       state.paymentSettings.adminNotificationEmail ||
       adminUser?.email ||
@@ -701,16 +650,10 @@ export default function App() {
         id: `EML-${Date.now() + 2}`,
         toEmail: adminNotifyEmail,
         toName: adminUser?.name || 'Quản trị viên H2T',
-        subject: isAutoApproved
-          ? `[Admin Alert] Đăng ký mới ${orderCode} · Mã học ${studyAccessCode}`
-          : `[Admin Alert] Đơn chờ đối soát ${orderCode} · ${payload.paymentReferenceCode}`,
+        subject: `[Admin Alert] Đơn chờ đối soát ${orderCode} · ${payload.paymentReferenceCode}`,
         templateType: 'enrollment_confirmation',
         orderCode,
-        htmlBody: `Báo cáo Quản trị viên (${adminNotifyEmail}),\n\n${
-          isAutoApproved
-            ? 'Hệ thống vừa ghi nhận 01 đăng ký thanh toán thành công:'
-            : 'Có 01 đơn hàng mới đang chờ Quản trị viên đối soát tiền vào tài khoản:'
-        }\n- Học viên: ${payload.buyerName} (${payload.buyerPhone} · ${payload.buyerEmail})\n- Mã thanh toán: ${payload.paymentReferenceCode}\n- Mã học đã cấp: ${studyAccessCode}\n- Khóa học chính: ${payload.course.title}${
+        htmlBody: `Báo cáo Quản trị viên (${adminNotifyEmail}),\n\nCó 01 đơn hàng mới đang chờ Quản trị viên kiểm tra tiền vào tài khoản và cấp mã học thủ công qua Zalo:\n- Học viên: ${payload.buyerName} (${payload.buyerPhone} · ${payload.buyerEmail})\n- Mã thanh toán: ${payload.paymentReferenceCode}\n- Mã học dự kiến để Admin cấp: ${studyAccessCode}\n- Khóa học chính: ${payload.course.title}${
           payload.bonusCourse ? `\n- Khóa tặng kèm: ${payload.bonusCourse.title}` : ''
         }${validRef ? `\n- Mã giới thiệu: ${validRef}` : ''}\n- Tổng thu: ${formatVND(totalVND)} (VAT ${formatVND(vatAmountVND)})`,
         sentAt: nowIso,
@@ -720,32 +663,7 @@ export default function App() {
     setState((prev) => {
       const updatedMembers = prev.members.map((m) => {
         if (existingTargetMember && m.id === existingTargetMember.id) {
-          if (!isAutoApproved) {
-            return { ...m, phone: payload.buyerPhone };
-          }
-          const toAdd = [payload.course.id];
-          if (payload.bonusCourse) toAdd.push(payload.bonusCourse.id);
-          const enrolled = Array.from(
-            new Set([...m.enrolledCourseIds, ...toAdd])
-          );
-          const codes = Array.from(
-            new Set([...(m.studyAccessCodes || []), studyAccessCode])
-          );
-          return {
-            ...m,
-            phone: payload.buyerPhone,
-            totalSpentVND: m.totalSpentVND + totalVND,
-            enrolledCourseIds: enrolled,
-            studyAccessCodes: codes,
-          };
-        }
-        if (isAutoApproved && affiliatePartner && m.id === affiliatePartner.id) {
-          return {
-            ...m,
-            points: m.points + affiliatePointsAwarded,
-            pendingCommissionVND:
-              m.pendingCommissionVND + affiliateCommissionVND,
-          };
+          return { ...m, phone: payload.buyerPhone };
         }
         return m;
       });
@@ -753,86 +671,36 @@ export default function App() {
       return {
         ...prev,
         transactions: [newTx, ...prev.transactions],
-        courses: isAutoApproved
-          ? prev.courses.map((c) =>
-              c.id === payload.course.id || c.id === payload.bonusCourse?.id
-                ? { ...c, studentsCount: c.studentsCount + 1 }
-                : c
-            )
-          : prev.courses,
-        members: provisionedMember ? [provisionedMember, ...updatedMembers] : updatedMembers,
+        members: updatedMembers,
         emailLogs: [...extraEmails, ...prev.emailLogs],
       };
     });
 
-    if (isAutoApproved) {
-      if (provisionedMember) {
-        setToast({
-          title: `Đã tạo tài khoản & gửi mật khẩu tới ${payload.buyerEmail}`,
-          body: 'Kiểm tra Email vừa gửi để lấy mật khẩu đăng nhập và đổi mật khẩu mới.',
-        });
-        setTimeout(() => setToast(null), 5000);
-      } else {
-        dispatchNotification({
-          userId: resolvedBuyerId,
-          title: `Đã cấp mã học ${studyAccessCode} qua Email`,
-          body: payload.bonusCourse
-            ? `Mở khóa ${payload.course.title} và tặng kèm ${payload.bonusCourse.title}.`
-            : `Kiểm tra email ${payload.buyerEmail} để nhận mã học và vào lớp.`,
-          category: 'payment',
-          targetView: 'classroom',
-        });
-      }
+    setToast({
+      title: `Đã ghi nhận đơn hàng ${orderCode} chờ đối soát`,
+      body: `Vui lòng nhắn tin Zalo Quản trị viên kèm mã ${payload.paymentReferenceCode} để được kiểm tra và cấp mã học thủ công.`,
+    });
+    setTimeout(() => setToast(null), 5000);
 
-      if (affiliatePartner) {
-        dispatchNotification({
-          userId: affiliatePartner.id,
-          title: `Học viên mới cần chăm sóc: ${payload.buyerName}`,
-          body: `SĐT ${payload.buyerPhone} (${payload.buyerEmail}) vừa đăng ký qua mã ${validRef}. Hoa hồng +${formatVND(
-            affiliateCommissionVND
-          )}.`,
-          category: 'affiliate',
-          targetView: 'affiliate',
-        });
-      }
-
-      if (adminUser) {
-        dispatchNotification({
-          userId: adminUser.id,
-          title: `Đăng ký mới ${orderCode} (${formatVND(totalVND)})`,
-          body: `Học viên ${payload.buyerName} · SĐT ${payload.buyerPhone} · Mã học ${studyAccessCode}${
-            validRef ? ` · Qua mã ${validRef}` : ''
-          }.`,
-          category: 'payment',
-          targetView: 'admin',
-        });
-      }
-    } else {
-      setToast({
-        title: `Đã ghi nhận đơn hàng ${orderCode} chờ đối soát`,
-        body: `Sau khi Quản trị viên xác nhận chuyển khoản ${payload.paymentReferenceCode}, hệ thống sẽ gửi mã học & mật khẩu qua ${payload.buyerEmail}.`,
+    if (adminUser) {
+      dispatchNotification({
+        userId: adminUser.id,
+        title: `Cần đối soát đơn ${orderCode} (${formatVND(totalVND)})`,
+        body: `Học viên ${payload.buyerName} · Mã CK ${payload.paymentReferenceCode}. Vào mục Cài đặt Ngân hàng & QR để duyệt và cấp mã học.`,
+        category: 'payment',
+        targetView: 'admin',
       });
-      setTimeout(() => setToast(null), 5000);
-
-      if (adminUser) {
-        dispatchNotification({
-          userId: adminUser.id,
-          title: `Cần đối soát đơn ${orderCode} (${formatVND(totalVND)})`,
-          body: `Học viên ${payload.buyerName} · Mã CK ${payload.paymentReferenceCode}. Vào mục Cài đặt thanh toán để duyệt.`,
-          category: 'payment',
-          targetView: 'admin',
-        });
-      }
     }
 
     return {
       transaction: newTx,
-      provisionedAccountEmail: provisionedMember ? payload.buyerEmail : undefined,
-      dispatchedEmail: isAutoApproved ? extraEmails[0] : undefined,
+      provisionedAccountEmail: undefined,
+      dispatchedEmail: undefined,
     };
   };
 
   const handleApproveTransaction = async (txId: string) => {
+    if (currentUser.role !== 'admin') return;
     const tx = state.transactions.find((t) => t.id === txId);
     if (!tx || tx.status !== 'pending') return;
 
@@ -993,6 +861,14 @@ export default function App() {
         targetView: 'affiliate',
       });
     }
+
+    setToast({
+      title: `Đã duyệt & cấp mã học ${tx.studyAccessCode}`,
+      body: tempPasswordForEmail
+        ? `Tài khoản ${tx.buyerEmail} (mật khẩu tạm: ${tempPasswordForEmail}) đã kích hoạt để gửi cho học viên qua Zalo.`
+        : `Đã mở khóa cho ${tx.buyerName} (${tx.buyerEmail}). Bạn có thể gửi mã ${tx.studyAccessCode} qua Zalo.`,
+    });
+    setTimeout(() => setToast(null), 7000);
   };
 
   const handleActivateStudyCode = (code: string) => {
@@ -1395,6 +1271,7 @@ export default function App() {
   };
 
   const handleSaveCourse = (course: Course, isNew: boolean) => {
+    if (currentUser.role !== 'admin' && currentUser.role !== 'instructor') return;
     setState((prev) => ({
       ...prev,
       courses: isNew
@@ -1409,7 +1286,15 @@ export default function App() {
   };
 
   const handleDeleteCourse = (courseId: string) => {
+    if (currentUser.role !== 'admin' && currentUser.role !== 'instructor') return;
     const target = state.courses.find((c) => c.id === courseId);
+    if (target) {
+      target.lessons.forEach((l) => {
+        if (l.videoUrl?.startsWith('idb://')) {
+          void deleteLessonVideo(l.videoUrl);
+        }
+      });
+    }
     const remaining = state.courses.filter((c) => c.id !== courseId);
     setState((prev) => ({
       ...prev,
@@ -1476,8 +1361,11 @@ export default function App() {
     courseId: string,
     title: string,
     chapter: string,
-    durationSec: number
+    durationSec: number,
+    videoUrl?: string,
+    videoFileName?: string
   ) => {
+    if (currentUser.role !== 'admin' && currentUser.role !== 'instructor') return;
     setState((prev) => ({
       ...prev,
       courses: prev.courses.map((c) => {
@@ -1495,6 +1383,8 @@ export default function App() {
               drmKeyId: `KEY-${Date.now().toString().slice(-5)}`,
               transcript:
                 'Bài giảng mới được mã hóa luồng phát AES-256-GCM và bảo vệ chống tải về.',
+              videoUrl,
+              videoFileName,
               slides: [
                 {
                   heading: title,
@@ -1632,6 +1522,14 @@ export default function App() {
             onBuyCourse={(course) => setCheckoutCourse(course)}
             onActivateStudyCode={handleActivateStudyCode}
             onOpenLogin={() => handleOpenLoginModal()}
+            onSaveCourse={
+              currentUser.role === 'admin' || currentUser.role === 'instructor'
+                ? handleSaveCourse
+                : undefined
+            }
+            onDeleteCourse={
+              currentUser.role === 'admin' ? handleDeleteCourse : undefined
+            }
           />
         )}
 
@@ -1755,6 +1653,7 @@ export default function App() {
             courses={state.courses}
             articles={state.articles}
             transactions={state.transactions}
+            payouts={state.payouts}
             taxSettings={state.taxSettings}
             paymentSettings={state.paymentSettings}
             emailLogs={state.emailLogs}
@@ -1762,10 +1661,15 @@ export default function App() {
             onUpdateTaxSettings={(next) =>
               setState((prev) => ({ ...prev, taxSettings: next }))
             }
-            onUpdatePaymentSettings={(next) =>
-              setState((prev) => ({ ...prev, paymentSettings: next }))
-            }
+            onUpdatePaymentSettings={(next) => {
+              if (currentUser.role !== 'admin') return;
+              setState((prev) => ({
+                ...prev,
+                paymentSettings: { ...next, autoApproveOrders: false },
+              }));
+            }}
             onApproveTransaction={handleApproveTransaction}
+            onApprovePayout={handleApprovePayout}
             onToggleMemberStatus={(memberId) => {
               if (memberId === currentUser.id) return;
               setState((prev) => ({
@@ -1780,6 +1684,7 @@ export default function App() {
                 ),
               }));
             }}
+            onResetMemberDevices={handleResetMemberDevices}
             onChangeMemberRole={handleChangeMemberRole}
             onResetMemberPassword={handleResetMemberPassword}
             onAddMember={async (payload) => {

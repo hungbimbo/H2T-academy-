@@ -1,7 +1,8 @@
 import React, { useMemo, useState } from 'react';
-import { Lock, Plus, ShieldCheck, Video } from 'lucide-react';
+import { Lock, Plus, ShieldCheck, Upload, Video } from 'lucide-react';
 import { Course, Member, Transaction } from '../types';
 import { formatNumberVN, formatVND } from '../utils/format';
+import { deleteLessonVideo, saveLessonVideo } from '../utils/mediaStorage';
 import { H2TLogo } from './H2TLogo';
 
 interface InstructorDashboardProps {
@@ -9,7 +10,14 @@ interface InstructorDashboardProps {
   courses: Course[];
   transactions: Transaction[];
   onCreateCourse: (course: Course) => void;
-  onAddLesson: (courseId: string, title: string, chapter: string, durationSec: number) => void;
+  onAddLesson: (
+    courseId: string,
+    title: string,
+    chapter: string,
+    durationSec: number,
+    videoUrl?: string,
+    videoFileName?: string
+  ) => void;
   onOpenClassroom: (courseId: string) => void;
 }
 
@@ -33,6 +41,10 @@ export const InstructorDashboard: React.FC<InstructorDashboardProps> = ({
   const [lessonTitle, setLessonTitle] = useState('');
   const [lessonChapter, setLessonChapter] = useState('Phần bổ sung: Thực hành chuyên sâu');
   const [lessonDuration, setLessonDuration] = useState(420);
+  const [lessonVideoUrl, setLessonVideoUrl] = useState<string>('');
+  const [lessonVideoName, setLessonVideoName] = useState<string>('');
+  const [uploadingVideo, setUploadingVideo] = useState(false);
+  const [videoUploadErr, setVideoUploadErr] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<string | null>(null);
 
   const totalStudents = useMemo(
@@ -120,8 +132,17 @@ export const InstructorDashboard: React.FC<InstructorDashboardProps> = ({
   const handleAddLessonSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!lessonCourseId || !lessonTitle.trim()) return;
-    onAddLesson(lessonCourseId, lessonTitle.trim(), lessonChapter.trim(), Number(lessonDuration));
+    onAddLesson(
+      lessonCourseId,
+      lessonTitle.trim(),
+      lessonChapter.trim(),
+      Number(lessonDuration),
+      lessonVideoUrl || undefined,
+      lessonVideoName || undefined
+    );
     setLessonTitle('');
+    setLessonVideoUrl('');
+    setLessonVideoName('');
     setFeedback('Đã mã hóa và thêm bài giảng mới vào giáo trình.');
   };
 
@@ -404,6 +425,73 @@ export const InstructorDashboard: React.FC<InstructorDashboardProps> = ({
               onChange={(e) => setLessonDuration(Number(e.target.value))}
               className="w-full px-3 py-2 min-h-[40px] bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-lg text-xs font-mono tabular-nums text-slate-900 dark:text-slate-100"
             />
+          </div>
+
+          <div>
+            <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+              Tải video bài giảng lên (tùy chọn)
+            </label>
+            <div className="flex flex-wrap items-center gap-2">
+              <label className="inline-flex items-center gap-1.5 px-3 py-2 min-h-[38px] bg-blue-50 dark:bg-blue-950/60 border border-blue-200 dark:border-blue-800 hover:bg-blue-100 dark:hover:bg-blue-900/60 text-blue-800 dark:text-blue-300 text-xs font-semibold rounded-lg cursor-pointer">
+                <Upload className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>{uploadingVideo ? 'Đang tải...' : lessonVideoName ? 'Đổi file video' : 'Chọn file video (MP4/WebM)'}</span>
+                <input
+                  type="file"
+                  accept="video/mp4,video/webm,video/quicktime,video/x-m4v,video/ogg,.mp4,.webm,.mov"
+                  className="sr-only"
+                  disabled={uploadingVideo}
+                  onChange={async (e) => {
+                    const file = e.target.files?.[0];
+                    e.target.value = '';
+                    if (!file) return;
+                    setUploadingVideo(true);
+                    setVideoUploadErr(null);
+                    try {
+                      if (lessonVideoUrl.startsWith('idb://')) {
+                        void deleteLessonVideo(lessonVideoUrl);
+                      }
+                      const saved = await saveLessonVideo(file);
+                      setLessonVideoUrl(saved.videoUrl);
+                      setLessonVideoName(saved.fileName);
+                      if (saved.durationSec) {
+                        setLessonDuration(saved.durationSec);
+                      }
+                    } catch (err) {
+                      setVideoUploadErr(
+                        err instanceof Error ? err.message : 'Không thể tải video lên.'
+                      );
+                    } finally {
+                      setUploadingVideo(false);
+                    }
+                  }}
+                />
+              </label>
+              {lessonVideoUrl && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (lessonVideoUrl.startsWith('idb://')) {
+                      void deleteLessonVideo(lessonVideoUrl);
+                    }
+                    setLessonVideoUrl('');
+                    setLessonVideoName('');
+                  }}
+                  className="text-xs font-semibold text-red-600 dark:text-red-400 hover:underline cursor-pointer"
+                >
+                  Xóa
+                </button>
+              )}
+            </div>
+            {lessonVideoName && (
+              <p className="text-[11px] text-emerald-700 dark:text-emerald-400 mt-1 font-mono truncate">
+                {lessonVideoName}
+              </p>
+            )}
+            {videoUploadErr && (
+              <p className="text-[11px] text-red-600 dark:text-red-400 mt-1">
+                {videoUploadErr}
+              </p>
+            )}
           </div>
 
           <div className="bg-slate-50 dark:bg-slate-950/60 border border-slate-200 dark:border-slate-800 rounded-lg p-3 text-[11px] text-slate-600 dark:text-slate-400 flex items-start gap-2">

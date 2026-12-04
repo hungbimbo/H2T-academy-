@@ -8,12 +8,17 @@ import {
   Lock,
   Maximize2,
   Pause,
+  Pencil,
   Play,
   RotateCcw,
   ShieldAlert,
   ShieldCheck,
+  Trash2,
+  Upload,
+  Video,
   Volume2,
   VolumeX,
+  X,
 } from 'lucide-react';
 import {
   Course,
@@ -29,6 +34,13 @@ import {
   encryptLessonManifest,
 } from '../utils/drmCrypto';
 import { formatDuration } from '../utils/format';
+import {
+  deleteLessonVideo,
+  getLessonVideoBlobUrl,
+  isSafeVideoUrl,
+  saveLessonVideo,
+} from '../utils/mediaStorage';
+import { CourseEditorModal } from './CourseEditorModal';
 import { H2TLogo, H2T_LOGO_URL } from './H2TLogo';
 
 interface DRMVideoPlayerProps {
@@ -53,6 +65,8 @@ interface DRMVideoPlayerProps {
     courseId?: string;
   };
   onOpenLogin?: () => void;
+  onSaveCourse?: (course: Course, isNew: boolean) => void;
+  onDeleteCourse?: (courseId: string) => void;
 }
 
 export const DRMVideoPlayer: React.FC<DRMVideoPlayerProps> = ({
@@ -70,7 +84,12 @@ export const DRMVideoPlayer: React.FC<DRMVideoPlayerProps> = ({
   onBuyCourse,
   onActivateStudyCode,
   onOpenLogin,
+  onSaveCourse,
+  onDeleteCourse,
 }) => {
+  const canEditLessons =
+    (currentUser.role === 'admin' || currentUser.role === 'instructor') &&
+    Boolean(onSaveCourse);
   const enrolledCourses = useMemo(
     () =>
       courses.filter(
@@ -127,11 +146,27 @@ export const DRMVideoPlayer: React.FC<DRMVideoPlayerProps> = ({
   } | null>(null);
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const videoRef = useRef<HTMLVideoElement | null>(null);
   const stageContainerRef = useRef<HTMLDivElement | null>(null);
   const sessionKeyRef = useRef<CryptoKey | null>(null);
   const lastSlideIdxRef = useRef<number>(-1);
   const h2tLogoImgRef = useRef<HTMLImageElement | null>(null);
   const [logoLoadedTick, setLogoLoadedTick] = useState(0);
+  const [resolvedVideoUrl, setResolvedVideoUrl] = useState<string | null>(null);
+  const [videoLoadError, setVideoLoadError] = useState<string | null>(null);
+
+  // Inline Lesson & Video Editor state (Admin / Instructor only)
+  const [showLessonEditor, setShowLessonEditor] = useState(false);
+  const [showCourseEditorModal, setShowCourseEditorModal] = useState(false);
+  const [editTitle, setEditTitle] = useState(activeLesson.title);
+  const [editChapter, setEditChapter] = useState(activeLesson.chapter);
+  const [editDurationSec, setEditDurationSec] = useState(activeLesson.durationSec);
+  const [editTranscript, setEditTranscript] = useState(activeLesson.transcript);
+  const [editPreviewFree, setEditPreviewFree] = useState(activeLesson.previewFree);
+  const [editVideoUrl, setEditVideoUrl] = useState(activeLesson.videoUrl || '');
+  const [editVideoFileName, setEditVideoFileName] = useState(activeLesson.videoFileName || '');
+  const [uploadingVideo, setUploadingVideo] = useState(false);
+  const [editorFeedback, setEditorFeedback] = useState<{ ok: boolean; text: string } | null>(null);
 
   useEffect(() => {
     if (typeof Image === 'undefined') return;
@@ -200,7 +235,91 @@ export const DRMVideoPlayer: React.FC<DRMVideoPlayerProps> = ({
     setQuizFeedback(null);
     setCurrentTimeSec(0);
     setIsPlaying(false);
+    setEditorFeedback(null);
   }, [activeLesson.id, activeCourse.id]);
+
+  useEffect(() => {
+    setEditTitle(activeLesson.title);
+    setEditChapter(activeLesson.chapter);
+    setEditDurationSec(activeLesson.durationSec);
+    setEditTranscript(activeLesson.transcript);
+    setEditPreviewFree(activeLesson.previewFree);
+    setEditVideoUrl(activeLesson.videoUrl || '');
+    setEditVideoFileName(activeLesson.videoFileName || '');
+  }, [
+    activeLesson.id,
+    activeLesson.title,
+    activeLesson.chapter,
+    activeLesson.durationSec,
+    activeLesson.transcript,
+    activeLesson.previewFree,
+    activeLesson.videoUrl,
+    activeLesson.videoFileName,
+    activeCourse.id,
+  ]);
+
+  // Resolve uploaded IndexedDB video or safe external video URL
+  useEffect(() => {
+    let active = true;
+    let objectUrlToRevoke: string | null = null;
+    setVideoLoadError(null);
+
+    if (!activeLesson.videoUrl || !hasAccessToLesson) {
+      setResolvedVideoUrl(null);
+      return;
+    }
+
+    getLessonVideoBlobUrl(activeLesson.videoUrl)
+      .then((url) => {
+        if (!active) {
+          if (url && url.startsWith('blob:')) URL.revokeObjectURL(url);
+          return;
+        }
+        if (url && url.startsWith('blob:')) {
+          objectUrlToRevoke = url;
+        }
+        setResolvedVideoUrl(url);
+        if (!url) {
+          setVideoLoadError('Không tìm thấy tệp video trên trình duyệt này. Vui lòng tải lại video.');
+        }
+      })
+      .catch(() => {
+        if (active) {
+          setResolvedVideoUrl(null);
+          setVideoLoadError('Không thể tải nguồn video bài giảng.');
+        }
+      });
+
+    return () => {
+      active = false;
+      if (objectUrlToRevoke) {
+        URL.revokeObjectURL(objectUrlToRevoke);
+      }
+    };
+  }, [activeLesson.videoUrl, activeLesson.id, hasAccessToLesson]);
+
+  // Sync HTML5 video element with custom DRM controls
+  useEffect(() => {
+    const vid = videoRef.current;
+    if (!vid || !resolvedVideoUrl) return;
+    vid.playbackRate = playbackRate;
+    vid.muted = !soundEnabled;
+    if (isPlaying && !securityLockReason && hasAccessToLesson && !isPrerequisiteLocked) {
+      vid.play().catch(() => {
+        setIsPlaying(false);
+      });
+    } else {
+      vid.pause();
+    }
+  }, [
+    isPlaying,
+    playbackRate,
+    soundEnabled,
+    securityLockReason,
+    resolvedVideoUrl,
+    hasAccessToLesson,
+    isPrerequisiteLocked,
+  ]);
 
   // Ephemeral AES-256-GCM key generation & decryption pipeline
   useEffect(() => {
@@ -256,8 +375,9 @@ export const DRMVideoPlayer: React.FC<DRMVideoPlayerProps> = ({
     }
   }, [soundEnabled]);
 
-  // Playback timer
+  // Playback timer (only for Canvas Slide mode when no uploaded/external video is attached)
   useEffect(() => {
+    if (resolvedVideoUrl) return;
     if (!isPlaying || securityLockReason || !hasAccessToLesson) return;
     const interval = window.setInterval(() => {
       setCurrentTimeSec((prev) => {
@@ -270,7 +390,14 @@ export const DRMVideoPlayer: React.FC<DRMVideoPlayerProps> = ({
       });
     }, 250);
     return () => window.clearInterval(interval);
-  }, [isPlaying, playbackRate, activeLesson.durationSec, securityLockReason, hasAccessToLesson]);
+  }, [
+    resolvedVideoUrl,
+    isPlaying,
+    playbackRate,
+    activeLesson.durationSec,
+    securityLockReason,
+    hasAccessToLesson,
+  ]);
 
   // Anti-screen-recording, focus loss, PrintScreen, and DevTools shortcut defense
   useEffect(() => {
@@ -648,9 +775,21 @@ export const DRMVideoPlayer: React.FC<DRMVideoPlayerProps> = ({
                 <span aria-hidden="true" className="text-slate-600">·</span>
                 <span className="font-mono text-slate-400">{drmFingerprint}</span>
               </div>
-              <span className="text-slate-400">
-                Chống tải xuống & Quay màn hình đang bật
-              </span>
+              <div className="flex items-center gap-3">
+                <span className="text-slate-400 hidden sm:inline">
+                  Chống tải xuống &amp; Quay màn hình đang bật
+                </span>
+                {canEditLessons && (
+                  <button
+                    type="button"
+                    onClick={() => setShowLessonEditor((v) => !v)}
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1 bg-amber-500/20 hover:bg-amber-500/30 border border-amber-400/40 text-amber-200 text-[11px] font-semibold rounded-md cursor-pointer"
+                  >
+                    <Pencil className="w-3 h-3" aria-hidden="true" />
+                    <span>{showLessonEditor ? 'Đóng chỉnh sửa' : 'Chỉnh sửa & Up video'}</span>
+                  </button>
+                )}
+              </div>
             </div>
 
             {/* Canvas Video Viewport */}
@@ -708,12 +847,61 @@ export const DRMVideoPlayer: React.FC<DRMVideoPlayerProps> = ({
                 </div>
               ) : (
                 <>
-                  <canvas
-                    ref={canvasRef}
-                    className={`w-full h-full block transition-all duration-150 ${
-                      securityLockReason ? 'blur-xl opacity-30' : ''
-                    }`}
-                  />
+                  {resolvedVideoUrl ? (
+                    <div className="relative w-full h-full bg-black">
+                      <video
+                        ref={videoRef}
+                        src={resolvedVideoUrl}
+                        playsInline
+                        controlsList="nodownload noplaybackrate"
+                        disablePictureInPicture
+                        onContextMenu={(e) => {
+                          e.preventDefault();
+                          onLogSecurityEvent(activeLesson.title, 'context_menu_blocked');
+                        }}
+                        onTimeUpdate={(e) => setCurrentTimeSec(e.currentTarget.currentTime)}
+                        onLoadedMetadata={(e) => {
+                          const dur = Math.round(e.currentTarget.duration);
+                          if (Number.isFinite(dur) && dur > 0 && canEditLessons && dur !== activeLesson.durationSec && onSaveCourse) {
+                            setEditDurationSec(dur);
+                          }
+                        }}
+                        onEnded={() => setIsPlaying(false)}
+                        onClick={() => {
+                          setSecurityLockReason(null);
+                          setIsPlaying((p) => !p);
+                        }}
+                        className={`w-full h-full object-contain transition-all duration-150 ${
+                          securityLockReason ? 'blur-xl opacity-30' : ''
+                        }`}
+                      />
+                      {activeCourse.drmPolicy.watermarkEnabled && !securityLockReason && (
+                        <div
+                          aria-hidden="true"
+                          style={{
+                            top: `${15 + ((Math.floor(currentTimeSec / 3) * 19) % 62)}%`,
+                            left: `${10 + ((Math.floor(currentTimeSec / 3) * 23) % 45)}%`,
+                          }}
+                          className="pointer-events-none select-none absolute font-mono text-[11px] sm:text-xs text-white/25 -rotate-6 whitespace-nowrap transition-all duration-700"
+                        >
+                          H2T · {currentUser.email} · {currentUser.id} · {drmFingerprint}
+                        </div>
+                      )}
+                    </div>
+                  ) : (
+                    <canvas
+                      ref={canvasRef}
+                      className={`w-full h-full block transition-all duration-150 ${
+                        securityLockReason ? 'blur-xl opacity-30' : ''
+                      }`}
+                    />
+                  )}
+
+                  {videoLoadError && !resolvedVideoUrl && (
+                    <div className="absolute top-3 left-3 right-3 bg-amber-950/90 border border-amber-700/70 text-amber-200 text-xs px-3 py-2 rounded-lg">
+                      {videoLoadError}
+                    </div>
+                  )}
 
                   {securityLockReason && (
                     <div className="absolute inset-0 bg-slate-950/85 flex flex-col items-center justify-center p-6 text-center text-white">
@@ -759,9 +947,19 @@ export const DRMVideoPlayer: React.FC<DRMVideoPlayerProps> = ({
                 <input
                   type="range"
                   min={0}
-                  max={activeLesson.durationSec}
+                  max={
+                    resolvedVideoUrl && videoRef.current?.duration && Number.isFinite(videoRef.current.duration)
+                      ? Math.max(1, Math.round(videoRef.current.duration))
+                      : activeLesson.durationSec
+                  }
                   value={currentTimeSec}
-                  onChange={(e) => setCurrentTimeSec(Number(e.target.value))}
+                  onChange={(e) => {
+                    const nextSec = Number(e.target.value);
+                    setCurrentTimeSec(nextSec);
+                    if (videoRef.current) {
+                      videoRef.current.currentTime = nextSec;
+                    }
+                  }}
                   aria-label="Thanh thời lượng bài giảng"
                   className="w-full accent-blue-600 cursor-pointer"
                 />
@@ -791,7 +989,12 @@ export const DRMVideoPlayer: React.FC<DRMVideoPlayerProps> = ({
 
                     <button
                       type="button"
-                      onClick={() => setCurrentTimeSec(0)}
+                      onClick={() => {
+                        setCurrentTimeSec(0);
+                        if (videoRef.current) {
+                          videoRef.current.currentTime = 0;
+                        }
+                      }}
                       aria-label="Phát lại từ đầu"
                       className="p-2 text-slate-300 hover:text-white rounded-md cursor-pointer"
                     >
@@ -799,7 +1002,12 @@ export const DRMVideoPlayer: React.FC<DRMVideoPlayerProps> = ({
                     </button>
 
                     <span className="font-mono text-xs text-slate-300 tabular-nums">
-                      {formatDuration(currentTimeSec)} / {formatDuration(activeLesson.durationSec)}
+                      {formatDuration(currentTimeSec)} /{' '}
+                      {formatDuration(
+                        resolvedVideoUrl && videoRef.current?.duration && Number.isFinite(videoRef.current.duration)
+                          ? Math.round(videoRef.current.duration)
+                          : activeLesson.durationSec
+                      )}
                     </span>
                   </div>
 
@@ -854,6 +1062,291 @@ export const DRMVideoPlayer: React.FC<DRMVideoPlayerProps> = ({
             )}
           </div>
 
+          {/* Inline Admin / Instructor Video Upload & Lesson Editor */}
+          {canEditLessons && showLessonEditor && (
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                if (!onSaveCourse) return;
+                if (!editTitle.trim() || !editChapter.trim()) {
+                  setEditorFeedback({
+                    ok: false,
+                    text: 'Vui lòng nhập đầy đủ Tên chương và Tiêu đề bài giảng.',
+                  });
+                  return;
+                }
+                if (editVideoUrl.trim() && !isSafeVideoUrl(editVideoUrl)) {
+                  setEditorFeedback({
+                    ok: false,
+                    text: 'Đường dẫn video phải là tệp đã tải lên hoặc liên kết https:// hợp lệ.',
+                  });
+                  return;
+                }
+                const updatedLessons = activeCourse.lessons.map((l) =>
+                  l.id === activeLesson.id
+                    ? {
+                        ...l,
+                        title: editTitle.trim(),
+                        chapter: editChapter.trim(),
+                        durationSec: Math.max(10, Math.round(Number(editDurationSec) || 60)),
+                        transcript: editTranscript.trim(),
+                        previewFree: editPreviewFree,
+                        videoUrl: editVideoUrl.trim() || undefined,
+                        videoFileName: editVideoFileName.trim() || undefined,
+                      }
+                    : l
+                );
+                onSaveCourse({ ...activeCourse, lessons: updatedLessons }, false);
+                setEditorFeedback({
+                  ok: true,
+                  text: 'Đã lưu chỉnh sửa bài giảng & video vào khóa học.',
+                });
+              }}
+              className="bg-amber-50/70 dark:bg-amber-950/25 border border-amber-200 dark:border-amber-800/70 rounded-xl p-5 space-y-4"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-amber-200 dark:border-amber-800/60 pb-3">
+                <div className="flex items-center gap-2 text-sm font-bold text-slate-900 dark:text-white">
+                  <Video className="w-4 h-4 text-blue-700 dark:text-blue-400" aria-hidden="true" />
+                  <span>Chỉnh sửa bài giảng &amp; Tải video lên</span>
+                </div>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setShowCourseEditorModal(true)}
+                    className="px-3 py-1.5 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-800 dark:text-slate-100 text-xs font-semibold rounded-lg cursor-pointer"
+                  >
+                    Sửa toàn bộ giáo trình
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setShowLessonEditor(false)}
+                    aria-label="Đóng trình chỉnh sửa video"
+                    className="p-1.5 text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white rounded-lg cursor-pointer"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                    Tên chương / phần *
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={editChapter}
+                    onChange={(e) => setEditChapter(e.target.value)}
+                    className="w-full px-3 py-2 min-h-[38px] bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg text-xs text-slate-900 dark:text-slate-100"
+                  />
+                </div>
+                <div className="grid grid-cols-2 gap-2 items-end">
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                      Thời lượng (giây)
+                    </label>
+                    <input
+                      type="number"
+                      min={10}
+                      max={14400}
+                      value={editDurationSec}
+                      onChange={(e) => setEditDurationSec(Number(e.target.value))}
+                      className="w-full px-3 py-2 min-h-[38px] bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg text-xs font-mono tabular-nums text-slate-900 dark:text-slate-100"
+                    />
+                  </div>
+                  <label className="flex items-center gap-2 min-h-[38px] px-2.5 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg text-xs text-slate-800 dark:text-slate-200 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={editPreviewFree}
+                      onChange={(e) => setEditPreviewFree(e.target.checked)}
+                      className="w-4 h-4 accent-blue-700 dark:accent-blue-500"
+                    />
+                    <span className="truncate">Học thử</span>
+                  </label>
+                </div>
+
+                <div className="sm:col-span-2">
+                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                    Tiêu đề bài giảng *
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={editTitle}
+                    onChange={(e) => setEditTitle(e.target.value)}
+                    className="w-full px-3 py-2 min-h-[38px] bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg text-xs text-slate-900 dark:text-slate-100"
+                  />
+                </div>
+
+                <div className="sm:col-span-2 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-3.5 space-y-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-xs font-semibold text-slate-800 dark:text-slate-200">
+                      Tệp video bài giảng (MP4, WebM, MOV tối đa 250 MB)
+                    </span>
+                    <div className="flex items-center gap-2">
+                      <label className="inline-flex items-center gap-1.5 px-3.5 py-2 min-h-[36px] bg-blue-700 hover:bg-blue-800 dark:bg-blue-600 dark:hover:bg-blue-500 text-white text-xs font-semibold rounded-lg cursor-pointer">
+                        <Upload className="w-3.5 h-3.5" aria-hidden="true" />
+                        <span>
+                          {uploadingVideo
+                            ? 'Đang tải video...'
+                            : editVideoUrl
+                            ? 'Đổi video khác'
+                            : 'Tải video lên từ máy'}
+                        </span>
+                        <input
+                          type="file"
+                          accept="video/mp4,video/webm,video/quicktime,video/x-m4v,video/ogg,.mp4,.webm,.mov"
+                          className="sr-only"
+                          disabled={uploadingVideo}
+                          onChange={async (e) => {
+                            const file = e.target.files?.[0];
+                            e.target.value = '';
+                            if (!file || !onSaveCourse) return;
+                            setUploadingVideo(true);
+                            setEditorFeedback(null);
+                            try {
+                              const oldUrl = editVideoUrl;
+                              const saved = await saveLessonVideo(file);
+                              if (oldUrl && oldUrl.startsWith('idb://')) {
+                                void deleteLessonVideo(oldUrl);
+                              }
+                              const nextDur = saved.durationSec ?? editDurationSec;
+                              setEditVideoUrl(saved.videoUrl);
+                              setEditVideoFileName(saved.fileName);
+                              setEditDurationSec(nextDur);
+
+                              const updatedLessons = activeCourse.lessons.map((l) =>
+                                l.id === activeLesson.id
+                                  ? {
+                                      ...l,
+                                      title: editTitle.trim() || l.title,
+                                      chapter: editChapter.trim() || l.chapter,
+                                      durationSec: nextDur,
+                                      transcript: editTranscript.trim(),
+                                      previewFree: editPreviewFree,
+                                      videoUrl: saved.videoUrl,
+                                      videoFileName: saved.fileName,
+                                    }
+                                  : l
+                              );
+                              onSaveCourse({ ...activeCourse, lessons: updatedLessons }, false);
+                              setEditorFeedback({
+                                ok: true,
+                                text: `Đã tải lên video "${saved.fileName}" và áp dụng ngay cho bài giảng.`,
+                              });
+                            } catch (err) {
+                              setEditorFeedback({
+                                ok: false,
+                                text:
+                                  err instanceof Error
+                                    ? err.message
+                                    : 'Không thể tải video lên.',
+                              });
+                            } finally {
+                              setUploadingVideo(false);
+                            }
+                          }}
+                        />
+                      </label>
+                      {editVideoUrl && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (editVideoUrl.startsWith('idb://')) {
+                              void deleteLessonVideo(editVideoUrl);
+                            }
+                            setEditVideoUrl('');
+                            setEditVideoFileName('');
+                            if (onSaveCourse) {
+                              const updatedLessons = activeCourse.lessons.map((l) =>
+                                l.id === activeLesson.id
+                                  ? { ...l, videoUrl: undefined, videoFileName: undefined }
+                                  : l
+                              );
+                              onSaveCourse({ ...activeCourse, lessons: updatedLessons }, false);
+                            }
+                            setEditorFeedback({
+                              ok: true,
+                              text: 'Đã gỡ video khỏi bài giảng.',
+                            });
+                          }}
+                          className="inline-flex items-center gap-1 px-2.5 py-2 min-h-[36px] text-xs font-semibold text-red-600 dark:text-red-400 border border-red-200 dark:border-red-800/70 rounded-lg hover:bg-red-50 dark:hover:bg-red-950/40 cursor-pointer"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                          <span>Xóa video</span>
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  {editVideoUrl && (
+                    <p className="text-[11px] text-emerald-700 dark:text-emerald-400 font-medium">
+                      Nguồn video hiện tại:{' '}
+                      <span className="font-mono">{editVideoFileName || editVideoUrl}</span>
+                    </p>
+                  )}
+
+                  <div>
+                    <label className="block text-[11px] text-slate-500 dark:text-slate-400 mb-1">
+                      Hoặc dán đường dẫn video trực tiếp (https://...mp4)
+                    </label>
+                    <input
+                      type="url"
+                      value={editVideoUrl.startsWith('idb://') ? '' : editVideoUrl}
+                      onChange={(e) => {
+                        setEditVideoUrl(e.target.value);
+                        setEditVideoFileName('');
+                      }}
+                      placeholder="https://cdn.example.com/bai-giang.mp4"
+                      className="w-full px-3 py-1.5 min-h-[36px] bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-700 rounded-lg text-xs font-mono text-slate-900 dark:text-slate-100"
+                    />
+                  </div>
+                </div>
+
+                <div className="sm:col-span-2">
+                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                    Nội dung tóm tắt / Transcript
+                  </label>
+                  <textarea
+                    rows={2}
+                    value={editTranscript}
+                    onChange={(e) => setEditTranscript(e.target.value)}
+                    className="w-full px-3 py-2 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg text-xs text-slate-900 dark:text-slate-100"
+                  />
+                </div>
+              </div>
+
+              {editorFeedback && (
+                <p
+                  className={`text-xs px-3 py-2 rounded-lg border ${
+                    editorFeedback.ok
+                      ? 'bg-emerald-50 dark:bg-emerald-950/50 border-emerald-200 dark:border-emerald-800 text-emerald-800 dark:text-emerald-200'
+                      : 'bg-red-50 dark:bg-red-950/50 border-red-200 dark:border-red-800 text-red-800 dark:text-red-200'
+                  }`}
+                >
+                  {editorFeedback.text}
+                </p>
+              )}
+
+              <div className="flex justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setShowLessonEditor(false)}
+                  className="px-4 py-2 min-h-[38px] bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 text-xs font-semibold rounded-lg cursor-pointer"
+                >
+                  Đóng
+                </button>
+                <button
+                  type="submit"
+                  className="px-4 py-2 min-h-[38px] bg-blue-700 hover:bg-blue-800 dark:bg-blue-600 dark:hover:bg-blue-500 text-white text-xs font-semibold rounded-lg cursor-pointer"
+                >
+                  Lưu thay đổi bài giảng
+                </button>
+              </div>
+            </form>
+          )}
+
           {/* Lesson Transcript & Interactive Tabs */}
           <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5 space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 dark:border-slate-800 pb-3">
@@ -867,24 +1360,37 @@ export const DRMVideoPlayer: React.FC<DRMVideoPlayerProps> = ({
                 </h2>
               </div>
 
-              {isEnrolled && (
-                <button
-                  type="button"
-                  onClick={() => onToggleLessonComplete(activeCourse.id, activeLesson.id)}
-                  className={`inline-flex items-center gap-1.5 px-3.5 py-2 min-h-[40px] text-xs font-semibold rounded-lg cursor-pointer transition-colors ${
-                    courseProgress.completedLessonIds.includes(activeLesson.id)
-                      ? 'bg-emerald-50 dark:bg-emerald-950/50 text-emerald-800 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800'
-                      : 'bg-slate-900 dark:bg-blue-600 text-white hover:bg-slate-800 dark:hover:bg-blue-500'
-                  }`}
-                >
-                  <CheckCircle2 className="w-4 h-4" aria-hidden="true" />
-                  <span>
-                    {courseProgress.completedLessonIds.includes(activeLesson.id)
-                      ? 'Đã hoàn thành bài học'
-                      : 'Đánh dấu hoàn thành'}
-                  </span>
-                </button>
-              )}
+              <div className="flex flex-wrap items-center gap-2">
+                {canEditLessons && (
+                  <button
+                    type="button"
+                    onClick={() => setShowLessonEditor((v) => !v)}
+                    className="inline-flex items-center gap-1.5 px-3 py-2 min-h-[40px] bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800/70 hover:bg-amber-100 dark:hover:bg-amber-900/50 text-amber-900 dark:text-amber-300 text-xs font-semibold rounded-lg cursor-pointer"
+                  >
+                    <Upload className="w-3.5 h-3.5" aria-hidden="true" />
+                    <span>{showLessonEditor ? 'Ẩn trình sửa video' : 'Chỉnh sửa & Up video'}</span>
+                  </button>
+                )}
+
+                {isEnrolled && (
+                  <button
+                    type="button"
+                    onClick={() => onToggleLessonComplete(activeCourse.id, activeLesson.id)}
+                    className={`inline-flex items-center gap-1.5 px-3.5 py-2 min-h-[40px] text-xs font-semibold rounded-lg cursor-pointer transition-colors ${
+                      courseProgress.completedLessonIds.includes(activeLesson.id)
+                        ? 'bg-emerald-50 dark:bg-emerald-950/50 text-emerald-800 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800'
+                        : 'bg-slate-900 dark:bg-blue-600 text-white hover:bg-slate-800 dark:hover:bg-blue-500'
+                    }`}
+                  >
+                    <CheckCircle2 className="w-4 h-4" aria-hidden="true" />
+                    <span>
+                      {courseProgress.completedLessonIds.includes(activeLesson.id)
+                        ? 'Đã hoàn thành bài học'
+                        : 'Đánh dấu hoàn thành'}
+                    </span>
+                  </button>
+                )}
+              </div>
             </div>
 
             <p className="text-sm text-slate-700 dark:text-slate-300 leading-relaxed">
@@ -1204,6 +1710,15 @@ export const DRMVideoPlayer: React.FC<DRMVideoPlayerProps> = ({
             </div>
           </div>
         </div>
+      )}
+      {/* Full Course Editor Modal from Classroom */}
+      {canEditLessons && showCourseEditorModal && onSaveCourse && (
+        <CourseEditorModal
+          course={activeCourse}
+          onClose={() => setShowCourseEditorModal(false)}
+          onSave={onSaveCourse}
+          onDelete={onDeleteCourse}
+        />
       )}
     </div>
   );

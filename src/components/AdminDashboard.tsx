@@ -7,19 +7,28 @@ import {
   Copy,
   CreditCard,
   Download,
+  ExternalLink,
   FileText,
+  Image as ImageIcon,
   KeyRound,
+  Lock,
   Mail,
+  MessageCircle,
   Pencil,
   Play,
   Plus,
+  QrCode,
   RotateCcw,
   Send,
   ShieldCheck,
+  Smartphone,
   Trash2,
+  Upload,
   Webhook,
+  X,
 } from 'lucide-react';
 import {
+  AffiliatePayout,
   Article,
   Course,
   EmailDispatchLog,
@@ -39,6 +48,11 @@ import {
   getPaymentMethodLabel,
   getRoleLabel,
 } from '../utils/format';
+import {
+  isSafeHttpUrl,
+  isSafeImageSrc,
+  readAndCompressImageFile,
+} from '../utils/mediaStorage';
 import { ArticleEditorModal } from './ArticleEditorModal';
 import { CourseArtwork } from './CourseArtwork';
 import { CourseEditorModal } from './CourseEditorModal';
@@ -49,6 +63,7 @@ interface AdminDashboardProps {
   courses: Course[];
   articles: Article[];
   transactions: Transaction[];
+  payouts: AffiliatePayout[];
   taxSettings: TaxSettings;
   paymentSettings: PaymentSettings;
   emailLogs: EmailDispatchLog[];
@@ -56,7 +71,9 @@ interface AdminDashboardProps {
   onUpdatePaymentSettings: (next: PaymentSettings) => void;
   currentAdminId: string;
   onApproveTransaction: (txId: string) => void;
+  onApprovePayout: (payoutId: string) => void;
   onToggleMemberStatus: (memberId: string) => void;
+  onResetMemberDevices: (memberId: string) => void;
   onChangeMemberRole: (memberId: string, nextRole: UserRole) => void;
   onResetMemberPassword: (memberId: string) => void;
   onAddMember: (payload: { name: string; email: string; phone: string; role: UserRole }) => void;
@@ -205,6 +222,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   courses,
   articles,
   transactions,
+  payouts,
   taxSettings,
   paymentSettings,
   emailLogs,
@@ -212,7 +230,9 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   onUpdatePaymentSettings,
   currentAdminId,
   onApproveTransaction,
+  onApprovePayout,
   onToggleMemberStatus,
+  onResetMemberDevices,
   onChangeMemberRole,
   onResetMemberPassword,
   onAddMember,
@@ -255,10 +275,29 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const [copiedWebhook, setCopiedWebhook] = useState(false);
   const [copiedPayload, setCopiedPayload] = useState(false);
   const [simOrderAmount, setSimOrderAmount] = useState(2000000);
+  const [previewProofImage, setPreviewProofImage] = useState<{
+    src: string;
+    orderCode: string;
+    buyerName: string;
+  } | null>(null);
+  const [qrUploadError, setQrUploadError] = useState<string | null>(null);
+  const [zaloQrUploadError, setZaloQrUploadError] = useState<string | null>(null);
+  const [copiedTxZaloId, setCopiedTxZaloId] = useState<string | null>(null);
+  const [recentlyApprovedOrder, setRecentlyApprovedOrder] = useState<{
+    orderCode: string;
+    buyerName: string;
+    buyerEmail: string;
+    studyAccessCode: string;
+  } | null>(null);
 
   const pendingTransactions = useMemo(
     () => transactions.filter((t) => t.status === 'pending'),
     [transactions]
+  );
+
+  const pendingPayouts = useMemo(
+    () => payouts.filter((p) => p.status === 'processing'),
+    [payouts]
   );
 
   const activeGuide = useMemo(
@@ -382,9 +421,9 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
           {
             id: 'payments',
             label:
-              pendingTransactions.length > 0
-                ? `Cài đặt thanh toán (${pendingTransactions.length} chờ duyệt)`
-                : 'Cài đặt thanh toán',
+              pendingTransactions.length + pendingPayouts.length > 0
+                ? `Ngân hàng & Duyệt (${pendingTransactions.length + pendingPayouts.length})`
+                : 'Cài đặt Ngân hàng & QR',
           },
           { id: 'tax', label: 'Cài đặt thuế tự động' },
           { id: 'members', label: `Quản lý thành viên (${members.length})` },
@@ -1056,30 +1095,250 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 </div>
               </div>
 
-              {/* Order Approval Mode */}
-              <label className="flex items-center justify-between gap-4 p-4 border border-slate-200 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-950/50 rounded-xl cursor-pointer">
-                <div>
-                  <p className="text-sm font-semibold text-slate-900 dark:text-slate-100">
-                    Tự động duyệt đơn &amp; cấp mã học ngay lập tức
-                  </p>
-                  <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                    {paymentSettings.autoApproveOrders
-                      ? 'Đang bật: Học viên nhận mã học ngay sau khi xác nhận thanh toán (hoặc webhook tự động).'
-                      : 'Đang tắt: Đơn hàng mới vào trạng thái Chờ đối soát để Quản trị viên kiểm tra sao kê rồi bấm duyệt tay.'}
-                  </p>
+              {/* Admin-Only Payment QR Upload Module */}
+              <div className="border border-blue-200 dark:border-blue-800/70 bg-blue-50/40 dark:bg-blue-950/25 rounded-xl p-4 sm:p-5 space-y-4">
+                <div className="flex flex-wrap items-start justify-between gap-2">
+                  <div>
+                    <h3 className="text-sm font-bold text-slate-900 dark:text-white flex items-center gap-2">
+                      <QrCode className="w-4 h-4 text-blue-700 dark:text-blue-400" aria-hidden="true" />
+                      <span>Tải mã QR nhận tiền từ học viên</span>
+                    </h3>
+                    <p className="text-xs text-slate-600 dark:text-slate-300 mt-0.5">
+                      Mã QR này hiển thị trực tiếp cho học viên khi thanh toán học phí. Học viên chuyển khoản xong sẽ nhắn Zalo để Admin cấp mã học thủ công.
+                    </p>
+                  </div>
+                  <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-slate-900 dark:bg-blue-900/70 text-white text-[11px] font-semibold">
+                    <Lock className="w-3 h-3" aria-hidden="true" />
+                    <span>Chỉ Quản trị viên</span>
+                  </span>
                 </div>
-                <input
-                  type="checkbox"
-                  checked={paymentSettings.autoApproveOrders}
-                  onChange={(e) =>
-                    onUpdatePaymentSettings({
-                      ...paymentSettings,
-                      autoApproveOrders: e.target.checked,
-                    })
-                  }
-                  className="w-5 h-5 accent-blue-700 dark:accent-blue-500 shrink-0"
-                />
-              </label>
+
+                <div className="grid grid-cols-1 sm:grid-cols-12 gap-4 items-start">
+                  <div className="sm:col-span-5 flex flex-col items-center justify-center bg-white dark:bg-slate-950 border border-dashed border-slate-300 dark:border-slate-700 rounded-xl p-4 text-center space-y-3">
+                    {isSafeImageSrc(paymentSettings.uploadedQrImageUrl) ? (
+                      <>
+                        <img
+                          src={paymentSettings.uploadedQrImageUrl}
+                          alt="Mã QR nhận tiền của Quản trị viên H2T"
+                          className="w-44 h-44 object-contain rounded-lg border border-slate-200 dark:border-slate-800 bg-white p-1"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setQrUploadError(null);
+                            onUpdatePaymentSettings({
+                              ...paymentSettings,
+                              uploadedQrImageUrl: '',
+                            });
+                          }}
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-red-700 dark:text-red-300 bg-red-50 dark:bg-red-950/50 border border-red-200 dark:border-red-800/70 rounded-lg hover:bg-red-100 dark:hover:bg-red-900/40 cursor-pointer"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                          <span>Xóa ảnh QR</span>
+                        </button>
+                      </>
+                    ) : (
+                      <div className="py-4 space-y-2">
+                        <ImageIcon className="w-9 h-9 text-slate-400 mx-auto" aria-hidden="true" />
+                        <p className="text-xs font-medium text-slate-600 dark:text-slate-300">
+                          Chưa tải ảnh mã QR ngân hàng / ví điện tử
+                        </p>
+                        <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                          Hỗ trợ PNG, JPG, WebP (tối đa 10 MB)
+                        </p>
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="sm:col-span-7 space-y-3">
+                    <label className="inline-flex items-center gap-2 px-4 py-2.5 min-h-[40px] bg-blue-700 hover:bg-blue-800 dark:bg-blue-600 dark:hover:bg-blue-500 text-white text-xs font-semibold rounded-lg cursor-pointer">
+                      <Upload className="w-4 h-4" aria-hidden="true" />
+                      <span>
+                        {isSafeImageSrc(paymentSettings.uploadedQrImageUrl)
+                          ? 'Thay đổi ảnh mã QR nhận tiền'
+                          : 'Tải lên ảnh mã QR nhận tiền'}
+                      </span>
+                      <input
+                        type="file"
+                        accept="image/png,image/jpeg,image/webp"
+                        className="sr-only"
+                        onChange={async (e) => {
+                          const file = e.target.files?.[0];
+                          e.target.value = '';
+                          if (!file) return;
+                          setQrUploadError(null);
+                          try {
+                            const compressed = await readAndCompressImageFile(file, 960, 0.85);
+                            onUpdatePaymentSettings({
+                              ...paymentSettings,
+                              uploadedQrImageUrl: compressed,
+                            });
+                            setPaymentSavedMsg('Đã tải lên mã QR nhận tiền thành công.');
+                          } catch (err) {
+                            setQrUploadError(
+                              err instanceof Error ? err.message : 'Không thể tải ảnh QR lên.'
+                            );
+                          }
+                        }}
+                      />
+                    </label>
+
+                    {qrUploadError && (
+                      <p className="text-xs text-red-700 dark:text-red-300 bg-red-50 dark:bg-red-950/50 border border-red-200 dark:border-red-800/70 rounded-lg px-3 py-2">
+                        {qrUploadError}
+                      </p>
+                    )}
+
+                    <div>
+                      <label className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                        Ghi chú thanh toán hiển thị cho học viên
+                      </label>
+                      <textarea
+                        rows={3}
+                        value={paymentSettings.adminPaymentNote || ''}
+                        onChange={(e) =>
+                          onUpdatePaymentSettings({
+                            ...paymentSettings,
+                            adminPaymentNote: e.target.value,
+                          })
+                        }
+                        placeholder="Ví dụ: Chuyển khoản đúng số tiền & nội dung CK, sau đó nhắn Zalo Admin để nhận mã học thủ công."
+                        className="w-full px-3 py-2 bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-lg text-xs text-slate-900 dark:text-slate-100 leading-relaxed"
+                      />
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              {/* Zalo Contact & Manual Study Code Verification Settings */}
+              <div className="border border-emerald-200 dark:border-emerald-800/70 bg-emerald-50/40 dark:bg-emerald-950/20 rounded-xl p-4 sm:p-5 space-y-4">
+                <div className="flex items-start justify-between gap-3">
+                  <div>
+                    <h3 className="text-sm font-bold text-slate-900 dark:text-white flex items-center gap-2">
+                      <MessageCircle className="w-4 h-4 text-emerald-700 dark:text-emerald-400" aria-hidden="true" />
+                      <span>Cấu hình Liên hệ Zalo Admin &amp; Duyệt cấp mã thủ công</span>
+                    </h3>
+                    <p className="text-xs text-slate-600 dark:text-slate-300 mt-0.5">
+                      Đã tắt hoàn toàn tự động duyệt đơn &amp; cấp mã tức thì. Sau khi thanh toán, học viên sẽ nhắn tin qua Zalo bên dưới để Quản trị viên đối soát và cấp mã học thủ công.
+                    </p>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                      Tên Zalo Admin / Nhóm nhận mã học
+                    </label>
+                    <input
+                      type="text"
+                      value={paymentSettings.zaloGroupName || ''}
+                      onChange={(e) =>
+                        onUpdatePaymentSettings({
+                          ...paymentSettings,
+                          zaloGroupName: e.target.value,
+                        })
+                      }
+                      placeholder="Ví dụ: Zalo Admin H2T Academy"
+                      className="w-full px-3 py-2 min-h-[40px] bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-lg text-xs text-slate-900 dark:text-slate-100"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                      Đường dẫn Zalo liên hệ (https://zalo.me/...)
+                    </label>
+                    <input
+                      type="url"
+                      value={paymentSettings.zaloGroupUrl || ''}
+                      onChange={(e) =>
+                        onUpdatePaymentSettings({
+                          ...paymentSettings,
+                          zaloGroupUrl: e.target.value,
+                        })
+                      }
+                      placeholder="https://zalo.me/0903118900"
+                      className="w-full px-3 py-2 min-h-[40px] bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-lg text-xs font-mono text-slate-900 dark:text-slate-100"
+                    />
+                    {paymentSettings.zaloGroupUrl?.trim() &&
+                      !isSafeHttpUrl(paymentSettings.zaloGroupUrl) && (
+                        <p className="text-[11px] text-red-600 dark:text-red-400 mt-1">
+                          Vui lòng nhập đường dẫn hợp lệ bắt đầu bằng https:// hoặc http://
+                        </p>
+                      )}
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-4 pt-1">
+                  {isSafeImageSrc(paymentSettings.zaloQrImageUrl) && (
+                    <div className="flex items-center gap-3 bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg p-2">
+                      <img
+                        src={paymentSettings.zaloQrImageUrl}
+                        alt="QR Zalo liên hệ Quản trị viên"
+                        className="w-16 h-16 object-contain rounded bg-white"
+                      />
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onUpdatePaymentSettings({
+                            ...paymentSettings,
+                            zaloQrImageUrl: '',
+                          })
+                        }
+                        className="text-xs font-semibold text-red-600 dark:text-red-400 hover:underline cursor-pointer"
+                      >
+                        Xóa QR Zalo
+                      </button>
+                    </div>
+                  )}
+
+                  <label className="inline-flex items-center gap-2 px-3.5 py-2 min-h-[38px] bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-800 dark:text-slate-200 text-xs font-semibold rounded-lg cursor-pointer">
+                    <Upload className="w-3.5 h-3.5 text-emerald-700 dark:text-emerald-400" aria-hidden="true" />
+                    <span>
+                      {isSafeImageSrc(paymentSettings.zaloQrImageUrl)
+                        ? 'Đổi ảnh QR Zalo Admin'
+                        : 'Tải lên ảnh QR Zalo Admin (tùy chọn)'}
+                    </span>
+                    <input
+                      type="file"
+                      accept="image/png,image/jpeg,image/webp"
+                      className="sr-only"
+                      onChange={async (e) => {
+                        const file = e.target.files?.[0];
+                        e.target.value = '';
+                        if (!file) return;
+                        setZaloQrUploadError(null);
+                        try {
+                          const compressed = await readAndCompressImageFile(file, 720, 0.82);
+                          onUpdatePaymentSettings({
+                            ...paymentSettings,
+                            zaloQrImageUrl: compressed,
+                          });
+                        } catch (err) {
+                          setZaloQrUploadError(
+                            err instanceof Error ? err.message : 'Không thể tải ảnh QR Zalo.'
+                          );
+                        }
+                      }}
+                    />
+                  </label>
+
+                  {isSafeHttpUrl(paymentSettings.zaloGroupUrl) && (
+                    <a
+                      href={paymentSettings.zaloGroupUrl!.trim()}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1.5 text-xs font-semibold text-emerald-700 dark:text-emerald-400 hover:underline"
+                    >
+                      <span>Kiểm tra liên kết Zalo</span>
+                      <ExternalLink className="w-3.5 h-3.5" aria-hidden="true" />
+                    </a>
+                  )}
+                </div>
+                {zaloQrUploadError && (
+                  <p className="text-xs text-red-700 dark:text-red-300 bg-red-50 dark:bg-red-950/50 border border-red-200 dark:border-red-800/70 rounded-lg px-3 py-2">
+                    {zaloQrUploadError}
+                  </p>
+                )}
+              </div>
 
               {/* Receiving Accounts & Schedule */}
               <div className="border-t border-slate-200 dark:border-slate-800 pt-4 space-y-3">
@@ -1256,6 +1515,53 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   </span>
                 </div>
 
+                {recentlyApprovedOrder && (
+                  <div className="p-4 bg-emerald-50 dark:bg-emerald-950/40 border-b border-emerald-200 dark:border-emerald-800/70 space-y-2 text-xs">
+                    <div className="flex items-start justify-between gap-2">
+                      <div>
+                        <p className="font-bold text-emerald-900 dark:text-emerald-200">
+                          Đã kích hoạt đơn {recentlyApprovedOrder.orderCode} cho {recentlyApprovedOrder.buyerName}
+                        </p>
+                        <p className="text-emerald-800 dark:text-emerald-300 mt-0.5">
+                          Mã học cần gửi qua Zalo:{' '}
+                          <strong className="font-mono text-sm">
+                            {recentlyApprovedOrder.studyAccessCode}
+                          </strong>
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setRecentlyApprovedOrder(null)}
+                        aria-label="Đóng thông báo mã học vừa duyệt"
+                        className="p-1 text-emerald-700 dark:text-emerald-300 hover:text-emerald-950 cursor-pointer"
+                      >
+                        <X className="w-4 h-4" />
+                      </button>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const msg = `Chào ${recentlyApprovedOrder.buyerName}, Admin H2T đã xác nhận thanh toán đơn ${recentlyApprovedOrder.orderCode}. Mã học của bạn là: ${recentlyApprovedOrder.studyAccessCode} (Email đăng nhập: ${recentlyApprovedOrder.buyerEmail}).`;
+                        navigator.clipboard?.writeText(msg);
+                        setCopiedTxZaloId(recentlyApprovedOrder.orderCode);
+                        setTimeout(() => setCopiedTxZaloId(null), 2000);
+                      }}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-semibold rounded-lg cursor-pointer"
+                    >
+                      {copiedTxZaloId === recentlyApprovedOrder.orderCode ? (
+                        <Check className="w-3.5 h-3.5" />
+                      ) : (
+                        <Copy className="w-3.5 h-3.5" />
+                      )}
+                      <span>
+                        {copiedTxZaloId === recentlyApprovedOrder.orderCode
+                          ? 'Đã sao chép tin nhắn gửi Zalo'
+                          : 'Sao chép mã học để gửi qua Zalo'}
+                      </span>
+                    </button>
+                  </div>
+                )}
+
                 {pendingTransactions.length === 0 ? (
                   <div className="p-6 text-center space-y-1.5">
                     <CheckCircle2 className="w-6 h-6 text-emerald-600 dark:text-emerald-400 mx-auto" aria-hidden="true" />
@@ -1263,9 +1569,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                       Không có đơn hàng chờ đối soát
                     </p>
                     <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                      {paymentSettings.autoApproveOrders
-                        ? 'Hệ thống đang tự động duyệt đơn. Tắt tùy chọn "Tự động duyệt đơn" bên trái để kiểm tra quy trình duyệt tay.'
-                        : 'Các đơn thanh toán mới sẽ xuất hiện tại đây để Quản trị viên xác nhận.'}
+                      Các đơn thanh toán mới sẽ xuất hiện tại đây để Quản trị viên kiểm tra sao kê và cấp mã học thủ công cho học viên qua Zalo.
                     </p>
                   </div>
                 ) : (
@@ -1278,7 +1582,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                               {tx.orderCode} · {tx.paymentReferenceCode}
                             </p>
                             <p className="text-slate-600 dark:text-slate-400 mt-0.5">
-                              {tx.buyerName} ({tx.buyerPhone})
+                              {tx.buyerName} ({tx.buyerPhone}) · {tx.buyerEmail}
                             </p>
                           </div>
                           <span className="font-mono font-bold text-blue-700 dark:text-blue-400 tabular-nums">
@@ -1288,9 +1592,64 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                         <p className="text-slate-700 dark:text-slate-300">
                           {tx.courseTitle} · {getPaymentMethodLabel(tx.paymentMethod)}
                         </p>
+                        {tx.paymentProofNote && (
+                          <p className="text-[11px] text-slate-600 dark:text-slate-300 bg-slate-50 dark:bg-slate-950/60 border border-slate-200 dark:border-slate-800 rounded-md px-2.5 py-1.5">
+                            Ghi chú học viên: {tx.paymentProofNote}
+                          </p>
+                        )}
+                        <div className="flex flex-wrap items-center justify-between gap-2 bg-slate-50 dark:bg-slate-950/60 border border-slate-200 dark:border-slate-800 rounded-lg px-3 py-2">
+                          <div>
+                            <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                              Mã học sẽ cấp thủ công:{' '}
+                            </span>
+                            <span className="font-mono font-bold text-slate-900 dark:text-white">
+                              {tx.studyAccessCode}
+                            </span>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const msg = `Chào ${tx.buyerName}, Admin H2T đã nhận thanh toán đơn ${tx.orderCode}. Mã học của bạn là: ${tx.studyAccessCode} (Email: ${tx.buyerEmail}).`;
+                              navigator.clipboard?.writeText(msg);
+                              setCopiedTxZaloId(tx.id);
+                              setTimeout(() => setCopiedTxZaloId(null), 2000);
+                            }}
+                            className="inline-flex items-center gap-1 text-[11px] font-semibold text-blue-700 dark:text-blue-400 hover:underline cursor-pointer"
+                          >
+                            {copiedTxZaloId === tx.id ? (
+                              <Check className="w-3 h-3" />
+                            ) : (
+                              <Copy className="w-3 h-3" />
+                            )}
+                            <span>{copiedTxZaloId === tx.id ? 'Đã chép' : 'Chép gửi Zalo'}</span>
+                          </button>
+                        </div>
+                        {tx.paymentProofImageUrl && isSafeImageSrc(tx.paymentProofImageUrl) && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setPreviewProofImage({
+                                src: tx.paymentProofImageUrl!,
+                                orderCode: tx.orderCode,
+                                buyerName: tx.buyerName,
+                              })
+                            }
+                            className="text-xs font-semibold text-blue-700 dark:text-blue-400 hover:underline cursor-pointer block"
+                          >
+                            Xem ảnh biên lai chuyển khoản
+                          </button>
+                        )}
                         <button
                           type="button"
-                          onClick={() => onApproveTransaction(tx.id)}
+                          onClick={() => {
+                            setRecentlyApprovedOrder({
+                              orderCode: tx.orderCode,
+                              buyerName: tx.buyerName,
+                              buyerEmail: tx.buyerEmail,
+                              studyAccessCode: tx.studyAccessCode,
+                            });
+                            onApproveTransaction(tx.id);
+                          }}
                           className="w-full py-2 min-h-[38px] bg-emerald-700 hover:bg-emerald-800 dark:bg-emerald-600 dark:hover:bg-emerald-500 text-white text-xs font-semibold rounded-lg cursor-pointer"
                         >
                           Xác nhận đã nhận tiền &amp; Cấp mã học ({tx.studyAccessCode})
@@ -1300,6 +1659,49 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   </div>
                 )}
               </div>
+
+              {/* Pending Affiliate Payouts Queue */}
+              {pendingPayouts.length > 0 && (
+                <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden">
+                  <div className="px-5 py-4 bg-slate-50 dark:bg-slate-800/70 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
+                    <div className="flex items-center gap-2">
+                      <Clock className="w-4 h-4 text-blue-700 dark:text-blue-400" aria-hidden="true" />
+                      <h3 className="font-display text-sm font-bold text-slate-900 dark:text-white">
+                        Yêu cầu rút hoa hồng chờ duyệt
+                      </h3>
+                    </div>
+                    <span className="font-mono text-xs font-semibold text-slate-700 dark:text-slate-300 tabular-nums">
+                      {pendingPayouts.length} yêu cầu
+                    </span>
+                  </div>
+                  <div className="divide-y divide-slate-200 dark:divide-slate-800">
+                    {pendingPayouts.map((p) => (
+                      <div key={p.id} className="p-4 space-y-2.5 text-xs">
+                        <div className="flex items-start justify-between gap-2">
+                          <div>
+                            <p className="font-semibold text-slate-900 dark:text-slate-100">
+                              {p.affiliateName}
+                            </p>
+                            <p className="text-slate-500 dark:text-slate-400 mt-0.5">
+                              {p.method} · {p.destination}
+                            </p>
+                          </div>
+                          <span className="font-mono font-bold text-blue-700 dark:text-blue-400 tabular-nums">
+                            {formatVND(p.netAmountVND)}
+                          </span>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => onApprovePayout(p.id)}
+                          className="w-full py-2 min-h-[38px] bg-blue-700 hover:bg-blue-800 dark:bg-blue-600 dark:hover:bg-blue-500 text-white text-xs font-semibold rounded-lg cursor-pointer"
+                        >
+                          Xác nhận đã chuyển khoản chi trả
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
 
               {/* 4-Step Transaction & Payout SOP */}
               <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5 space-y-4">
@@ -1327,10 +1729,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     </span>
                     <div>
                       <p className="font-semibold text-slate-900 dark:text-slate-100">
-                        Đối soát Webhook hoặc duyệt tay sao kê
+                        Học viên nhắn Zalo Admin &amp; Đối soát thủ công
                       </p>
                       <p className="text-slate-500 dark:text-slate-400 mt-0.5 leading-relaxed">
-                        Kiểm tra chữ ký bảo mật từ cổng thanh toán hoặc đối chiếu số tiền + mã chuyển khoản tại hàng đợi chờ duyệt.
+                        Học viên quét mã QR của Quản trị viên để chuyển khoản, sau đó nhắn tin vào Zalo Admin kèm ảnh giao dịch để đối soát thủ công.
                       </p>
                     </div>
                   </li>
@@ -1340,10 +1742,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     </span>
                     <div>
                       <p className="font-semibold text-slate-900 dark:text-slate-100">
-                        Cấp mã học, cộng điểm CTV &amp; xuất HĐĐT
+                        Quản trị viên cấp mã học thủ công &amp; Mở lớp
                       </p>
                       <p className="text-slate-500 dark:text-slate-400 mt-0.5 leading-relaxed">
-                        Khi đơn sang trạng thái Hoàn tất, hệ thống mở khóa học, gửi Email mã học, ghi nhận hoa hồng CTV và phát hành HĐĐT VAT.
+                        Sau khi nhận đủ tiền, Quản trị viên bấm duyệt đơn, gửi mã học thủ công cho học viên qua Zalo và kích hoạt khóa học.
                       </p>
                     </div>
                   </li>
@@ -1793,71 +2195,93 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     <th className="py-3 px-4 font-semibold">Thành viên</th>
                     <th className="py-3 px-4 font-semibold">Vai trò</th>
                     <th className="py-3 px-4 font-semibold">Mã Affiliate</th>
+                    <th className="py-3 px-4 font-semibold">Thiết bị (Tối đa 2)</th>
                     <th className="py-3 px-4 font-semibold text-right">Điểm thưởng</th>
                     <th className="py-3 px-4 font-semibold">Trạng thái</th>
                     <th className="py-3 px-4 font-semibold text-right">Thao tác</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
-                  {filteredMembers.map((m) => (
-                    <tr key={m.id} className="hover:bg-slate-50 dark:hover:bg-slate-800/50">
-                      <td className="py-3 px-4">
-                        <p className="font-semibold text-slate-900 dark:text-slate-100">{m.name}</p>
-                        <p className="text-slate-500 dark:text-slate-400">{m.email} · {m.phone}</p>
-                      </td>
-                      <td className="py-3 px-4">
-                        <select
-                          aria-label={`Phân bổ vai trò cho ${m.name}`}
-                          value={m.role}
-                          disabled={m.id === currentAdminId}
-                          onChange={(e) =>
-                            onChangeMemberRole(m.id, e.target.value as UserRole)
-                          }
-                          className="px-2.5 py-1.5 bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-lg text-xs font-medium text-slate-900 dark:text-slate-100 disabled:opacity-60"
-                        >
-                          <option value="student">Học viên</option>
-                          <option value="instructor">Giảng viên</option>
-                          <option value="affiliate">Cộng tác viên</option>
-                          <option value="admin">Quản trị viên</option>
-                        </select>
-                      </td>
-                      <td className="py-3 px-4 font-mono text-slate-700 dark:text-slate-300">{m.affiliateCode}</td>
-                      <td className="py-3 px-4 text-right font-mono tabular-nums text-slate-900 dark:text-slate-100">
-                        {formatNumberVN(m.points)}
-                      </td>
-                      <td className="py-3 px-4">
-                        <span
-                          className={`inline-flex items-center gap-1 font-medium ${
-                            m.status === 'active'
-                              ? 'text-emerald-700 dark:text-emerald-400'
-                              : 'text-red-700 dark:text-red-400'
-                          }`}
-                        >
-                          <ShieldCheck className="w-3.5 h-3.5" aria-hidden="true" />
-                          <span>{m.status === 'active' ? 'Hoạt động' : 'Tạm khóa'}</span>
-                        </span>
-                      </td>
-                      <td className="py-3 px-4 text-right whitespace-nowrap space-x-3">
-                        <button
-                          type="button"
-                          onClick={() => onResetMemberPassword(m.id)}
-                          className="text-blue-700 dark:text-blue-400 hover:underline font-semibold cursor-pointer inline-flex items-center gap-1"
-                        >
-                          <KeyRound className="w-3.5 h-3.5" aria-hidden="true" />
-                          <span>Cấp lại MK</span>
-                        </button>
-                        {m.id !== currentAdminId && (
+                  {filteredMembers.map((m) => {
+                    const deviceCount = m.registeredDeviceIds?.length || 0;
+                    const maxDev = m.maxDevices || 2;
+                    return (
+                      <tr key={m.id} className="hover:bg-slate-50 dark:hover:bg-slate-800/50">
+                        <td className="py-3 px-4">
+                          <p className="font-semibold text-slate-900 dark:text-slate-100">{m.name}</p>
+                          <p className="text-slate-500 dark:text-slate-400">{m.email} · {m.phone}</p>
+                        </td>
+                        <td className="py-3 px-4">
+                          <select
+                            aria-label={`Phân bổ vai trò cho ${m.name}`}
+                            value={m.role}
+                            disabled={m.id === currentAdminId}
+                            onChange={(e) =>
+                              onChangeMemberRole(m.id, e.target.value as UserRole)
+                            }
+                            className="px-2.5 py-1.5 bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-lg text-xs font-medium text-slate-900 dark:text-slate-100 disabled:opacity-60"
+                          >
+                            <option value="student">Học viên</option>
+                            <option value="instructor">Giảng viên</option>
+                            <option value="affiliate">Cộng tác viên</option>
+                            <option value="admin">Quản trị viên</option>
+                          </select>
+                        </td>
+                        <td className="py-3 px-4 font-mono text-slate-700 dark:text-slate-300">{m.affiliateCode}</td>
+                        <td className="py-3 px-4">
+                          <div className="flex items-center gap-2">
+                            <span className="inline-flex items-center gap-1 font-mono text-slate-700 dark:text-slate-300 tabular-nums">
+                              <Smartphone className="w-3.5 h-3.5 text-slate-400" aria-hidden="true" />
+                              {deviceCount}/{maxDev}
+                            </span>
+                            {deviceCount > 0 && (
+                              <button
+                                type="button"
+                                onClick={() => onResetMemberDevices(m.id)}
+                                className="text-[11px] font-semibold text-amber-700 dark:text-amber-400 hover:underline cursor-pointer"
+                              >
+                                Đặt lại
+                              </button>
+                            )}
+                          </div>
+                        </td>
+                        <td className="py-3 px-4 text-right font-mono tabular-nums text-slate-900 dark:text-slate-100">
+                          {formatNumberVN(m.points)}
+                        </td>
+                        <td className="py-3 px-4">
+                          <span
+                            className={`inline-flex items-center gap-1 font-medium ${
+                              m.status === 'active'
+                                ? 'text-emerald-700 dark:text-emerald-400'
+                                : 'text-red-700 dark:text-red-400'
+                            }`}
+                          >
+                            <ShieldCheck className="w-3.5 h-3.5" aria-hidden="true" />
+                            <span>{m.status === 'active' ? 'Hoạt động' : 'Tạm khóa'}</span>
+                          </span>
+                        </td>
+                        <td className="py-3 px-4 text-right whitespace-nowrap space-x-3">
                           <button
                             type="button"
-                            onClick={() => onToggleMemberStatus(m.id)}
-                            className="text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 underline cursor-pointer"
+                            onClick={() => onResetMemberPassword(m.id)}
+                            className="text-blue-700 dark:text-blue-400 hover:underline font-semibold cursor-pointer inline-flex items-center gap-1"
                           >
-                            {m.status === 'active' ? 'Tạm khóa' : 'Mở khóa'}
+                            <KeyRound className="w-3.5 h-3.5" aria-hidden="true" />
+                            <span>Cấp lại MK</span>
                           </button>
-                        )}
-                      </td>
-                    </tr>
-                  ))}
+                          {m.id !== currentAdminId && (
+                            <button
+                              type="button"
+                              onClick={() => onToggleMemberStatus(m.id)}
+                              className="text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 underline cursor-pointer"
+                            >
+                              {m.status === 'active' ? 'Tạm khóa' : 'Mở khóa'}
+                            </button>
+                          )}
+                        </td>
+                      </tr>
+                    );
+                  })}
                 </tbody>
               </table>
             </div>
@@ -2022,6 +2446,52 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               <button
                 type="button"
                 onClick={() => setPreviewEmail(null)}
+                className="px-4 py-2 bg-slate-900 hover:bg-slate-800 dark:bg-blue-600 dark:hover:bg-blue-500 text-white text-xs font-semibold rounded-lg cursor-pointer"
+              >
+                Đóng
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Payment Proof Lightbox Modal */}
+      {previewProofImage && (
+        <div
+          className="fixed inset-0 z-50 bg-slate-950/75 backdrop-blur-[2px] flex items-center justify-center p-4"
+          role="dialog"
+          aria-modal="true"
+        >
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl max-w-lg w-full p-5 space-y-4">
+            <div className="flex items-center justify-between gap-3 border-b border-slate-200 dark:border-slate-800 pb-3">
+              <div>
+                <h3 className="font-display text-sm font-bold text-slate-900 dark:text-white">
+                  Ảnh thanh toán · Đơn {previewProofImage.orderCode}
+                </h3>
+                <p className="text-xs text-slate-500 dark:text-slate-400">
+                  Học viên: {previewProofImage.buyerName}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setPreviewProofImage(null)}
+                aria-label="Đóng xem ảnh thanh toán"
+                className="p-1.5 text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white rounded-lg cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <div className="rounded-lg overflow-hidden border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 flex items-center justify-center max-h-[65vh]">
+              <img
+                src={previewProofImage.src}
+                alt={`Ảnh thanh toán đơn ${previewProofImage.orderCode}`}
+                className="max-h-[62vh] w-auto object-contain"
+              />
+            </div>
+            <div className="flex justify-end">
+              <button
+                type="button"
+                onClick={() => setPreviewProofImage(null)}
                 className="px-4 py-2 bg-slate-900 hover:bg-slate-800 dark:bg-blue-600 dark:hover:bg-blue-500 text-white text-xs font-semibold rounded-lg cursor-pointer"
               >
                 Đóng

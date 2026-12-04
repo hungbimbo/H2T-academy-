@@ -37,7 +37,10 @@ export interface Member {
   studyAccessCodes?: string[];
   bankAccount?: string;
   bankName?: string;
+  bankAccountHolder?: string;
   payoutAccounts?: AffiliatePayoutAccount[];
+  registeredDeviceIds?: string[];
+  maxDevices?: number;
   passwordHash?: string;
   passwordSalt?: string;
   mustChangePassword?: boolean;
@@ -58,6 +61,8 @@ export interface Lesson {
   previewFree: boolean;
   drmKeyId: string;
   transcript: string;
+  videoUrl?: string;
+  videoFileName?: string;
   slides: LessonSlide[];
   checkpointQuestion: {
     question: string;
@@ -133,6 +138,9 @@ export interface Transaction {
   paymentMethod: PaymentMethod;
   bankSelected?: string;
   status: 'completed' | 'pending' | 'refunded';
+  paymentProofImageUrl?: string;
+  paymentProofUploadedAt?: string;
+  paymentProofNote?: string;
   affiliateCode?: string;
   affiliateCommissionVND: number;
   affiliatePointsAwarded: number;
@@ -160,6 +168,11 @@ export interface PaymentSettings {
   receivingBankName: string;
   receivingAccountNumber: string;
   receivingAccountHolder: string;
+  uploadedQrImageUrl?: string;
+  adminPaymentNote?: string;
+  zaloGroupName?: string;
+  zaloGroupUrl?: string;
+  zaloQrImageUrl?: string;
   momoPhone: string;
   zalopayPhone: string;
   viettelPayPhone: string;
@@ -183,6 +196,7 @@ export interface AffiliatePayout {
   destination: string;
   status: 'completed' | 'processing';
   createdAt: string;
+  paidAt?: string;
 }
 
 export interface StudentProgress {

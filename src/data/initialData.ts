@@ -25,13 +25,19 @@ export const INITIAL_TAX_SETTINGS: TaxSettings = {
 
 export const INITIAL_PAYMENT_SETTINGS: PaymentSettings = {
   defaultMethod: 'vietqr',
-  enabledMethods: ['vietqr', 'momo', 'zalopay', 'viettel_pay', 'internet_banking'],
+  enabledMethods: ['vietqr'],
   minWithdrawalVND: 200000,
-  payoutScheduleLabel: 'Xử lý tức thì (tối đa 24h làm việc)',
-  autoApproveOrders: true,
+  payoutScheduleLabel: 'Admin kiểm tra & thanh toán sau 24h',
+  autoApproveOrders: false,
   receivingBankName: 'Techcombank',
   receivingAccountNumber: '19036888999011',
-  receivingAccountHolder: 'CONG TY CO PHAN GIAO DUC H2T',
+  receivingAccountHolder: 'NGUYEN THANH LONG - H2T ACADEMY',
+  uploadedQrImageUrl: '',
+  adminPaymentNote:
+    'Vui lòng chuyển khoản đúng số tiền và nội dung chuyển khoản. Sau khi chuyển khoản thành công, hãy tham gia nhóm Zalo hỗ trợ và gửi ảnh chụp giao dịch để Admin kiểm tra, cấp mã đăng nhập khóa học (mỗi tài khoản/mã chỉ sử dụng tối đa trên 2 thiết bị).',
+  zaloGroupName: 'Nhóm Zalo Hỗ trợ Học viên H2T Academy',
+  zaloGroupUrl: 'https://zalo.me/g/h2tacademy',
+  zaloQrImageUrl: '',
   momoPhone: '0903 118 900',
   zalopayPhone: '0903 118 900',
   viettelPayPhone: '0903 118 900',
@@ -60,6 +66,9 @@ export const INITIAL_MEMBERS: Member[] = [
     studyAccessCodes: ['HOC-CRS01-8421', 'HOC-CRS02-7310'],
     bankAccount: '19036812904011',
     bankName: 'Techcombank',
+    bankAccountHolder: 'NGUYEN MINH ANH',
+    maxDevices: 2,
+    registeredDeviceIds: [],
     payoutAccounts: [
       {
         id: 'PA-101-1',
@@ -89,6 +98,9 @@ export const INITIAL_MEMBERS: Member[] = [
     enrolledCourseIds: ['CRS-01', 'CRS-02', 'CRS-03'],
     bankAccount: '0071001298442',
     bankName: 'Vietcombank',
+    bankAccountHolder: 'TRAN QUOC BAO',
+    maxDevices: 2,
+    registeredDeviceIds: [],
   },
   {
     id: 'MEM-103',
@@ -107,6 +119,9 @@ export const INITIAL_MEMBERS: Member[] = [
     studyAccessCodes: ['HOC-CRS01-5190'],
     bankAccount: '881209441239',
     bankName: 'MB Bank',
+    bankAccountHolder: 'LE THAO VY',
+    maxDevices: 2,
+    registeredDeviceIds: [],
     payoutAccounts: [
       {
         id: 'PA-103-1',
@@ -143,6 +158,8 @@ export const INITIAL_MEMBERS: Member[] = [
     totalWithdrawnVND: 0,
     totalSpentVND: 0,
     enrolledCourseIds: ['CRS-01', 'CRS-02', 'CRS-03', 'CRS-04', 'CRS-05', 'CRS-06'],
+    maxDevices: 2,
+    registeredDeviceIds: [],
     passwordSalt: '2b13787f5f7b12ccd9ed9654a5a73dfe',
     passwordHash: '2dedf9eb18bc16a5016cff4384521a0f04e760916814d635bd98ed2c34cd67ad',
     mustChangePassword: false,
@@ -390,7 +407,7 @@ export const INITIAL_COURSES: Course[] = [
       watermarkEnabled: true,
       antiScreenCapture: true,
       blockContextMenu: true,
-      maxDevices: 3,
+      maxDevices: 2,
     },
     outcomes: [
       'Giảng viên hỗ trợ trực tiếp tại nhà hoặc văn phòng doanh nghiệp để setup toàn bộ hệ thống Ads.',
