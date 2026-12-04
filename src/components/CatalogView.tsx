@@ -747,9 +747,14 @@ export const CatalogView: React.FC<CatalogViewProps> = ({
                 </h3>
                 <div className="divide-y divide-slate-200 dark:divide-slate-800 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden">
                   {detailCourse.lessons.map((lesson) => {
+                    const isFirstIntroVideo =
+                      detailCourse.id === courses[0]?.id &&
+                      lesson.id === courses[0]?.lessons[0]?.id;
                     const canPreview =
-                      lesson.previewFree ||
-                      currentUser.enrolledCourseIds.includes(detailCourse.id);
+                      currentUser.role === 'guest'
+                        ? isFirstIntroVideo
+                        : lesson.previewFree ||
+                          currentUser.enrolledCourseIds.includes(detailCourse.id);
                     return (
                       <div
                         key={lesson.id}

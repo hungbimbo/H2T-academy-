@@ -9,6 +9,7 @@ import {
   Download,
   ExternalLink,
   FileText,
+  Globe,
   Image as ImageIcon,
   KeyRound,
   Lock,
@@ -18,8 +19,10 @@ import {
   Play,
   Plus,
   QrCode,
+  RefreshCw,
   RotateCcw,
   Send,
+  Settings,
   ShieldCheck,
   Smartphone,
   Trash2,
@@ -31,10 +34,12 @@ import {
   AffiliatePayout,
   Article,
   Course,
+  DomainRecord,
   EmailDispatchLog,
   Member,
   PaymentMethod,
   PaymentSettings,
+  SiteSettings,
   TaxSettings,
   Transaction,
   UserRole,
@@ -53,6 +58,12 @@ import {
   isSafeImageSrc,
   readAndCompressImageFile,
 } from '../utils/mediaStorage';
+import {
+  buildDomainDnsRecord,
+  isValidDomainHostname,
+  normalizeDomainHostname,
+  verifyDomainDnsLookup,
+} from '../utils/domainUtils';
 import { ArticleEditorModal } from './ArticleEditorModal';
 import { CourseArtwork } from './CourseArtwork';
 import { CourseEditorModal } from './CourseEditorModal';
@@ -66,9 +77,11 @@ interface AdminDashboardProps {
   payouts: AffiliatePayout[];
   taxSettings: TaxSettings;
   paymentSettings: PaymentSettings;
+  siteSettings: SiteSettings;
   emailLogs: EmailDispatchLog[];
   onUpdateTaxSettings: (next: TaxSettings) => void;
   onUpdatePaymentSettings: (next: PaymentSettings) => void;
+  onUpdateSiteSettings: (next: SiteSettings) => void;
   currentAdminId: string;
   onApproveTransaction: (txId: string) => void;
   onApprovePayout: (payoutId: string) => void;
@@ -225,9 +238,11 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   payouts,
   taxSettings,
   paymentSettings,
+  siteSettings,
   emailLogs,
   onUpdateTaxSettings,
   onUpdatePaymentSettings,
+  onUpdateSiteSettings,
   currentAdminId,
   onApproveTransaction,
   onApprovePayout,
@@ -245,7 +260,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   onOpenClassroom,
 }) => {
   const [activeTab, setActiveTab] = useState<
-    'revenue' | 'courses' | 'articles' | 'payments' | 'tax' | 'members' | 'emails'
+    'revenue' | 'courses' | 'articles' | 'payments' | 'site' | 'tax' | 'members' | 'emails'
   >('revenue');
   const [roleFilter, setRoleFilter] = useState<'all' | UserRole>('all');
   const [memberSearch, setMemberSearch] = useState('');
@@ -289,6 +304,13 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     buyerEmail: string;
     studyAccessCode: string;
   } | null>(null);
+
+  // Site settings & Custom Domain state (Admin only)
+  const [newDomainInput, setNewDomainInput] = useState('');
+  const [domainError, setDomainError] = useState<string | null>(null);
+  const [checkingDomainId, setCheckingDomainId] = useState<string | null>(null);
+  const [copiedDnsKey, setCopiedDnsKey] = useState<string | null>(null);
+  const [siteSavedMsg, setSiteSavedMsg] = useState<string | null>(null);
 
   const pendingTransactions = useMemo(
     () => transactions.filter((t) => t.status === 'pending'),
@@ -424,6 +446,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               pendingTransactions.length + pendingPayouts.length > 0
                 ? `Ngân hàng & Duyệt (${pendingTransactions.length + pendingPayouts.length})`
                 : 'Cài đặt Ngân hàng & QR',
+          },
+          {
+            id: 'site',
+            label: `Cài đặt trang & Tên miền (${siteSettings.domains.length})`,
           },
           { id: 'tax', label: 'Cài đặt thuế tự động' },
           { id: 'members', label: `Quản lý thành viên (${members.length})` },
@@ -1909,6 +1935,612 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   </ul>
                 </div>
               </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* TAB 4B: Admin-only Site Settings & Custom Domain Integration */}
+      {activeTab === 'site' && (
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+          {/* Left: Domain Management & Site General Settings */}
+          <div className="lg:col-span-7 space-y-6">
+            {/* Add & Manage Domains */}
+            <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-6 space-y-5">
+              <div className="flex flex-wrap items-start justify-between gap-3">
+                <div>
+                  <h2 className="font-display text-base font-bold text-slate-900 dark:text-white flex items-center gap-2">
+                    <Globe className="w-4 h-4 text-blue-700 dark:text-blue-400" aria-hidden="true" />
+                    <span>Tích hợp &amp; Thêm tên miền riêng (Chỉ Quản trị viên)</span>
+                  </h2>
+                  <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
+                    Thêm tên miền chính hoặc tên miền phụ (ví dụ <span className="font-mono">h2tacademy.vn</span>, <span className="font-mono">hoc.h2tacademy.vn</span>), nhận bản ghi DNS tự động và kiểm tra trạng thái trỏ tên miền.
+                  </p>
+                </div>
+                <span className="inline-flex items-center gap-1 px-2.5 py-1 bg-blue-50 dark:bg-blue-950/60 border border-blue-200 dark:border-blue-800 text-blue-800 dark:text-blue-300 text-[11px] font-semibold rounded-md">
+                  <ShieldCheck className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>Quyền Admin</span>
+                </span>
+              </div>
+
+              {/* Hosting Infrastructure Target */}
+              <div className="bg-slate-50 dark:bg-slate-950/60 border border-slate-200 dark:border-slate-800 rounded-xl p-4 space-y-3">
+                <label className="block text-xs font-semibold text-slate-800 dark:text-slate-200">
+                  Hạ tầng máy chủ triển khai website
+                </label>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                  {[
+                    { id: 'vercel', title: 'Vercel', desc: 'A 76.76.21.21 / CNAME Vercel' },
+                    { id: 'cloudflare', title: 'Cloudflare DNS', desc: 'CNAME Proxy & SSL tự động' },
+                    { id: 'custom_vps', title: 'VPS / Hosting riêng', desc: 'Trỏ bản ghi A về IP máy chủ' },
+                  ].map((provider) => {
+                    const active = siteSettings.hostingProvider === provider.id;
+                    return (
+                      <button
+                        key={provider.id}
+                        type="button"
+                        onClick={() => {
+                          const nextProvider = provider.id as SiteSettings['hostingProvider'];
+                          onUpdateSiteSettings({
+                            ...siteSettings,
+                            hostingProvider: nextProvider,
+                            domains: siteSettings.domains.map((d) => {
+                              if (d.id === 'DOM-DEFAULT-1') return d;
+                              const rebuilt = buildDomainDnsRecord(
+                                d.hostname,
+                                nextProvider,
+                                siteSettings.customServerIp,
+                                d.isPrimary
+                              );
+                              return {
+                                ...d,
+                                recordType: rebuilt.recordType,
+                                dnsHost: rebuilt.dnsHost,
+                                dnsTarget: rebuilt.dnsTarget,
+                              };
+                            }),
+                          });
+                        }}
+                        className={`p-3 rounded-lg border text-left transition-colors cursor-pointer ${
+                          active
+                            ? 'border-blue-700 dark:border-blue-500 bg-blue-50/70 dark:bg-blue-950/40'
+                            : 'border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800'
+                        }`}
+                      >
+                        <p className="text-xs font-bold text-slate-900 dark:text-white">
+                          {provider.title}
+                        </p>
+                        <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+                          {provider.desc}
+                        </p>
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {siteSettings.hostingProvider === 'custom_vps' && (
+                  <div>
+                    <label className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                      Địa chỉ IPv4 máy chủ VPS đích
+                    </label>
+                    <input
+                      type="text"
+                      value={siteSettings.customServerIp}
+                      onChange={(e) => {
+                        const nextIp = e.target.value;
+                        onUpdateSiteSettings({
+                          ...siteSettings,
+                          customServerIp: nextIp,
+                        });
+                      }}
+                      placeholder="Ví dụ: 103.120.240.15"
+                      className="w-full sm:w-64 px-3 py-2 min-h-[38px] bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg text-xs font-mono text-slate-900 dark:text-slate-100"
+                    />
+                  </div>
+                )}
+              </div>
+
+              {/* Add Domain Form */}
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  setDomainError(null);
+                  setSiteSavedMsg(null);
+                  const normalized = normalizeDomainHostname(newDomainInput);
+                  if (!isValidDomainHostname(normalized)) {
+                    setDomainError(
+                      'Tên miền chưa đúng định dạng. Vui lòng nhập dạng như h2tacademy.vn hoặc hoc.h2tacademy.vn (không chứa khoảng trắng).'
+                    );
+                    return;
+                  }
+                  if (
+                    siteSettings.domains.some(
+                      (d) => d.hostname.toLowerCase() === normalized
+                    )
+                  ) {
+                    setDomainError(`Tên miền "${normalized}" đã có trong danh sách.`);
+                    return;
+                  }
+                  const makePrimary = siteSettings.domains.length === 0;
+                  const created: DomainRecord = buildDomainDnsRecord(
+                    normalized,
+                    siteSettings.hostingProvider,
+                    siteSettings.customServerIp,
+                    makePrimary
+                  );
+                  onUpdateSiteSettings({
+                    ...siteSettings,
+                    domains: [created, ...siteSettings.domains],
+                  });
+                  setNewDomainInput('');
+                  setSiteSavedMsg(
+                    `Đã thêm tên miền "${normalized}". Hãy cấu hình bản ghi ${created.recordType} bên dưới và nhấn "Kiểm tra DNS".`
+                  );
+                }}
+                className="space-y-2.5"
+              >
+                <label className="block text-xs font-semibold text-slate-800 dark:text-slate-200">
+                  Thêm tên miền mới vào hệ thống
+                </label>
+                <div className="flex flex-col sm:flex-row gap-2.5">
+                  <input
+                    type="text"
+                    value={newDomainInput}
+                    onChange={(e) => {
+                      setNewDomainInput(e.target.value);
+                      if (domainError) setDomainError(null);
+                    }}
+                    placeholder="Nhập tên miền (VD: h2tacademy.vn hoặc hoc.h2tacademy.vn)"
+                    className="flex-1 px-3.5 py-2.5 min-h-[42px] bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-lg text-xs font-mono text-slate-900 dark:text-slate-100 placeholder:text-slate-400"
+                  />
+                  <button
+                    type="submit"
+                    className="inline-flex items-center justify-center gap-1.5 px-4 py-2.5 min-h-[42px] bg-blue-700 hover:bg-blue-800 dark:bg-blue-600 dark:hover:bg-blue-500 text-white text-xs font-semibold rounded-lg cursor-pointer whitespace-nowrap"
+                  >
+                    <Plus className="w-4 h-4" aria-hidden="true" />
+                    <span>Thêm tên miền</span>
+                  </button>
+                </div>
+                {domainError && (
+                  <p className="text-xs text-red-700 dark:text-red-300 bg-red-50 dark:bg-red-950/50 border border-red-200 dark:border-red-800/70 rounded-lg px-3 py-2">
+                    {domainError}
+                  </p>
+                )}
+              </form>
+
+              {/* Domains List */}
+              <div className="space-y-3">
+                <div className="flex items-center justify-between text-xs">
+                  <span className="font-semibold text-slate-800 dark:text-slate-200">
+                    Danh sách tên miền đã tích hợp ({siteSettings.domains.length})
+                  </span>
+                </div>
+
+                <div className="space-y-3">
+                  {siteSettings.domains.map((dom) => (
+                    <div
+                      key={dom.id}
+                      className={`rounded-xl border p-4 space-y-3 ${
+                        dom.isPrimary
+                          ? 'border-blue-300 dark:border-blue-800 bg-blue-50/30 dark:bg-blue-950/20'
+                          : 'border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-950/40'
+                      }`}
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex flex-wrap items-center gap-2 min-w-0">
+                          <span className="font-mono text-sm font-bold text-slate-900 dark:text-white break-all">
+                            {dom.hostname}
+                          </span>
+                          {dom.isPrimary && (
+                            <span className="px-2 py-0.5 bg-blue-700 dark:bg-blue-600 text-white text-[10px] font-semibold rounded">
+                              Tên miền chính
+                            </span>
+                          )}
+                          <span
+                            className={`px-2 py-0.5 text-[10px] font-semibold rounded border ${
+                              dom.dnsStatus === 'verified'
+                                ? 'bg-emerald-50 dark:bg-emerald-950/50 border-emerald-200 dark:border-emerald-800 text-emerald-800 dark:text-emerald-300'
+                                : 'bg-amber-50 dark:bg-amber-950/50 border-amber-200 dark:border-amber-800 text-amber-800 dark:text-amber-300'
+                            }`}
+                          >
+                            {dom.dnsStatus === 'verified' ? 'Đã xác thực DNS' : 'Chờ trỏ DNS'}
+                          </span>
+                          <span
+                            className={`px-2 py-0.5 text-[10px] font-semibold rounded border ${
+                              dom.sslStatus === 'active'
+                                ? 'bg-emerald-50 dark:bg-emerald-950/50 border-emerald-200 dark:border-emerald-800 text-emerald-800 dark:text-emerald-300'
+                                : 'bg-slate-100 dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300'
+                            }`}
+                          >
+                            {dom.sslStatus === 'active' ? 'SSL HTTPS bật' : 'Đang chờ SSL'}
+                          </span>
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <button
+                            type="button"
+                            disabled={checkingDomainId === dom.id}
+                            onClick={async () => {
+                              setCheckingDomainId(dom.id);
+                              try {
+                                const res = await verifyDomainDnsLookup(dom);
+                                onUpdateSiteSettings({
+                                  ...siteSettings,
+                                  domains: siteSettings.domains.map((item) =>
+                                    item.id === dom.id
+                                      ? {
+                                          ...item,
+                                          dnsStatus: res.verified ? 'verified' : 'pending',
+                                          sslStatus: res.verified ? 'active' : 'provisioning',
+                                          lastCheckedAt: new Date().toISOString(),
+                                          lastCheckMessage: res.message,
+                                        }
+                                      : item
+                                  ),
+                                });
+                              } finally {
+                                setCheckingDomainId(null);
+                              }
+                            }}
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-60 text-slate-800 dark:text-slate-100 text-[11px] font-semibold rounded-lg cursor-pointer"
+                          >
+                            <RefreshCw
+                              className={`w-3 h-3 ${checkingDomainId === dom.id ? 'animate-spin' : ''}`}
+                              aria-hidden="true"
+                            />
+                            <span>
+                              {checkingDomainId === dom.id ? 'Đang kiểm tra...' : 'Kiểm tra DNS'}
+                            </span>
+                          </button>
+
+                          {!dom.isPrimary && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                onUpdateSiteSettings({
+                                  ...siteSettings,
+                                  domains: siteSettings.domains.map((item) => ({
+                                    ...item,
+                                    isPrimary: item.id === dom.id,
+                                  })),
+                                });
+                                setSiteSavedMsg(
+                                  `Đã đặt "${dom.hostname}" làm tên miền chính của trang web.`
+                                );
+                              }}
+                              className="px-2.5 py-1.5 bg-blue-50 dark:bg-blue-950/60 border border-blue-200 dark:border-blue-800 hover:bg-blue-100 dark:hover:bg-blue-900/60 text-blue-800 dark:text-blue-300 text-[11px] font-semibold rounded-lg cursor-pointer"
+                            >
+                              Đặt làm chính
+                            </button>
+                          )}
+
+                          {siteSettings.domains.length > 1 && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const remaining = siteSettings.domains.filter(
+                                  (item) => item.id !== dom.id
+                                );
+                                if (remaining.length > 0 && !remaining.some((r) => r.isPrimary)) {
+                                  remaining[0] = { ...remaining[0], isPrimary: true };
+                                }
+                                onUpdateSiteSettings({
+                                  ...siteSettings,
+                                  domains: remaining,
+                                });
+                              }}
+                              aria-label={`Xóa tên miền ${dom.hostname}`}
+                              className="p-1.5 text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/40 rounded-lg cursor-pointer"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          )}
+                        </div>
+                      </div>
+
+                      {/* DNS Record Table for Domain */}
+                      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg overflow-hidden text-[11px]">
+                        <div className="grid grid-cols-12 bg-slate-100/80 dark:bg-slate-800/60 px-3 py-1.5 font-semibold text-slate-600 dark:text-slate-400">
+                          <span className="col-span-2">Loại</span>
+                          <span className="col-span-3">Host / Name</span>
+                          <span className="col-span-5">Giá trị trỏ về (Value)</span>
+                          <span className="col-span-2 text-right">Sao chép</span>
+                        </div>
+                        <div className="grid grid-cols-12 items-center px-3 py-2 border-t border-slate-200 dark:border-slate-800 font-mono">
+                          <span className="col-span-2 font-bold text-blue-700 dark:text-blue-400">
+                            {dom.recordType}
+                          </span>
+                          <span className="col-span-3 text-slate-900 dark:text-slate-100 truncate pr-2">
+                            {dom.dnsHost}
+                          </span>
+                          <span className="col-span-5 text-slate-800 dark:text-slate-200 truncate pr-2">
+                            {dom.dnsTarget}
+                          </span>
+                          <div className="col-span-2 flex justify-end">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                navigator.clipboard?.writeText(dom.dnsTarget);
+                                setCopiedDnsKey(`${dom.id}-target`);
+                                setTimeout(() => setCopiedDnsKey(null), 1800);
+                              }}
+                              className="inline-flex items-center gap-1 text-blue-700 dark:text-blue-400 hover:underline font-sans font-semibold cursor-pointer"
+                            >
+                              {copiedDnsKey === `${dom.id}-target` ? (
+                                <Check className="w-3 h-3" />
+                              ) : (
+                                <Copy className="w-3 h-3" />
+                              )}
+                              <span>{copiedDnsKey === `${dom.id}-target` ? 'Đã chép' : 'Chép'}</span>
+                            </button>
+                          </div>
+                        </div>
+                        <div className="grid grid-cols-12 items-center px-3 py-2 border-t border-slate-200 dark:border-slate-800 font-mono">
+                          <span className="col-span-2 font-bold text-slate-600 dark:text-slate-400">
+                            TXT
+                          </span>
+                          <span className="col-span-3 text-slate-900 dark:text-slate-100 truncate pr-2">
+                            {dom.txtHost}
+                          </span>
+                          <span className="col-span-5 text-slate-700 dark:text-slate-300 truncate pr-2">
+                            {dom.txtValue}
+                          </span>
+                          <div className="col-span-2 flex justify-end">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                navigator.clipboard?.writeText(dom.txtValue);
+                                setCopiedDnsKey(`${dom.id}-txt`);
+                                setTimeout(() => setCopiedDnsKey(null), 1800);
+                              }}
+                              className="inline-flex items-center gap-1 text-blue-700 dark:text-blue-400 hover:underline font-sans font-semibold cursor-pointer"
+                            >
+                              {copiedDnsKey === `${dom.id}-txt` ? (
+                                <Check className="w-3 h-3" />
+                              ) : (
+                                <Copy className="w-3 h-3" />
+                              )}
+                              <span>{copiedDnsKey === `${dom.id}-txt` ? 'Đã chép' : 'Chép'}</span>
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+
+                      {dom.lastCheckMessage && (
+                        <p className="text-[11px] text-slate-600 dark:text-slate-300 leading-relaxed">
+                          {dom.lastCheckMessage}
+                          {dom.lastCheckedAt && (
+                            <span className="text-slate-400 dark:text-slate-500 ml-1.5">
+                              ({formatDateTimeVN(dom.lastCheckedAt)})
+                            </span>
+                          )}
+                        </p>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              </div>
+            </div>
+
+            {/* General Site Settings & SEO */}
+            <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-6 space-y-4">
+              <div>
+                <h3 className="font-display text-base font-bold text-slate-900 dark:text-white flex items-center gap-2">
+                  <Settings className="w-4 h-4 text-blue-700 dark:text-blue-400" aria-hidden="true" />
+                  <span>Cài đặt Chung, SEO &amp; Bảo mật Tên miền</span>
+                </h3>
+                <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
+                  Đồng bộ trực tiếp Tiêu đề trình duyệt, thẻ mô tả SEO, Canonical URL và dòng bản quyền chân trang.
+                </p>
+              </div>
+
+              <div className="space-y-3">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                    Tên trang web (Title SEO)
+                  </label>
+                  <input
+                    type="text"
+                    value={siteSettings.siteName}
+                    onChange={(e) =>
+                      onUpdateSiteSettings({
+                        ...siteSettings,
+                        siteName: e.target.value,
+                      })
+                    }
+                    className="w-full px-3 py-2 min-h-[40px] bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-lg text-xs text-slate-900 dark:text-slate-100"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                    Khẩu hiệu trang (Tagline)
+                  </label>
+                  <input
+                    type="text"
+                    value={siteSettings.siteTagline}
+                    onChange={(e) =>
+                      onUpdateSiteSettings({
+                        ...siteSettings,
+                        siteTagline: e.target.value,
+                      })
+                    }
+                    className="w-full px-3 py-2 min-h-[40px] bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-lg text-xs text-slate-900 dark:text-slate-100"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                    Mô tả SEO &amp; Mạng xã hội (Meta Description)
+                  </label>
+                  <textarea
+                    rows={3}
+                    value={siteSettings.seoDescription}
+                    onChange={(e) =>
+                      onUpdateSiteSettings({
+                        ...siteSettings,
+                        seoDescription: e.target.value,
+                      })
+                    }
+                    className="w-full px-3 py-2 bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-lg text-xs text-slate-900 dark:text-slate-100 leading-relaxed"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                    Dòng bản quyền chân trang (Footer)
+                  </label>
+                  <input
+                    type="text"
+                    value={siteSettings.footerCopyright}
+                    onChange={(e) =>
+                      onUpdateSiteSettings({
+                        ...siteSettings,
+                        footerCopyright: e.target.value,
+                      })
+                    }
+                    className="w-full px-3 py-2 min-h-[40px] bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-lg text-xs text-slate-900 dark:text-slate-100"
+                  />
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+                  <label className="flex items-center justify-between gap-3 p-3 border border-slate-200 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-950/60 rounded-xl cursor-pointer">
+                    <div>
+                      <p className="text-xs font-semibold text-slate-900 dark:text-slate-100">
+                        Bắt buộc HTTPS (SSL)
+                      </p>
+                      <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                        Chuyển HTTP sang HTTPS an toàn
+                      </p>
+                    </div>
+                    <input
+                      type="checkbox"
+                      checked={siteSettings.enforceHttpsRedirect}
+                      onChange={(e) =>
+                        onUpdateSiteSettings({
+                          ...siteSettings,
+                          enforceHttpsRedirect: e.target.checked,
+                        })
+                      }
+                      className="w-4 h-4 accent-blue-700 dark:accent-blue-500"
+                    />
+                  </label>
+
+                  <label className="flex items-center justify-between gap-3 p-3 border border-slate-200 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-950/60 rounded-xl cursor-pointer">
+                    <div>
+                      <p className="text-xs font-semibold text-slate-900 dark:text-slate-100">
+                        Chuyển hướng www
+                      </p>
+                      <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                        Gộp www về tên miền chính
+                      </p>
+                    </div>
+                    <input
+                      type="checkbox"
+                      checked={siteSettings.enableWwwRedirect}
+                      onChange={(e) =>
+                        onUpdateSiteSettings({
+                          ...siteSettings,
+                          enableWwwRedirect: e.target.checked,
+                        })
+                      }
+                      className="w-4 h-4 accent-blue-700 dark:accent-blue-500"
+                    />
+                  </label>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-3 pt-1">
+                <button
+                  type="button"
+                  onClick={() => {
+                    const primary =
+                      siteSettings.domains.find((d) => d.isPrimary) ||
+                      siteSettings.domains[0];
+                    setSiteSavedMsg(
+                      `Đã lưu cài đặt trang & tên miền chính (${primary?.hostname || 'chưa chọn'}).`
+                    );
+                  }}
+                  className="px-5 py-2.5 min-h-[42px] bg-blue-700 hover:bg-blue-800 dark:bg-blue-600 dark:hover:bg-blue-500 text-white text-xs font-semibold rounded-lg cursor-pointer"
+                >
+                  Lưu cài đặt trang &amp; Tên miền
+                </button>
+                {siteSavedMsg && (
+                  <p className="text-xs text-emerald-800 dark:text-emerald-200 bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200 dark:border-emerald-800/70 rounded-lg px-3 py-2">
+                    {siteSavedMsg}
+                  </p>
+                )}
+              </div>
+            </div>
+          </div>
+
+          {/* Right: Live Canonical & SEO Preview + Vercel Domain Setup Guide */}
+          <div className="lg:col-span-5 space-y-6">
+            {(() => {
+              const primaryDomain =
+                siteSettings.domains.find((d) => d.isPrimary) ||
+                siteSettings.domains[0];
+              const proto = siteSettings.enforceHttpsRedirect ? 'https' : 'http';
+              const canonicalUrl = primaryDomain
+                ? `${proto}://${primaryDomain.hostname}/`
+                : 'https://h2t-academy.vercel.app/';
+              return (
+                <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5 space-y-3">
+                  <h3 className="font-display text-sm font-bold text-slate-900 dark:text-white">
+                    Xem trước hiển thị Tìm kiếm &amp; Tên miền chính
+                  </h3>
+                  <div className="bg-slate-50 dark:bg-slate-950/60 border border-slate-200 dark:border-slate-800 rounded-lg p-4 space-y-1.5">
+                    <p className="font-mono text-[11px] text-emerald-700 dark:text-emerald-400 truncate">
+                      {canonicalUrl}
+                    </p>
+                    <p className="text-sm font-bold text-blue-700 dark:text-blue-400 leading-snug">
+                      {siteSettings.siteName || 'H2T Academy'}
+                    </p>
+                    <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed line-clamp-3">
+                      {siteSettings.seoDescription}
+                    </p>
+                  </div>
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                    Tiêu đề tab trình duyệt, mô tả SEO và thẻ canonical của trang đã được đồng bộ tự động theo cấu hình bên trái.
+                  </p>
+                </div>
+              );
+            })()}
+
+            <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5 space-y-3 text-xs">
+              <h3 className="font-display text-sm font-bold text-slate-900 dark:text-white">
+                Hướng dẫn trỏ tên miền thật lên {siteSettings.hostingProvider === 'vercel' ? 'Vercel' : siteSettings.hostingProvider === 'cloudflare' ? 'Cloudflare' : 'VPS riêng'}
+              </h3>
+              <ol className="space-y-2.5 text-slate-700 dark:text-slate-300">
+                <li className="flex gap-2.5">
+                  <span className="font-mono font-bold text-blue-700 dark:text-blue-400 shrink-0">01.</span>
+                  <span>
+                    Thêm tên miền vào danh sách bên trái để lấy đúng bản ghi <strong>A</strong> hoặc <strong>CNAME</strong> tương ứng với tên miền gốc hay tên miền phụ.
+                  </span>
+                </li>
+                <li className="flex gap-2.5">
+                  <span className="font-mono font-bold text-blue-700 dark:text-blue-400 shrink-0">02.</span>
+                  <span>
+                    Đăng nhập trang quản lý DNS của nhà cung cấp tên miền (Mắt Bão, PA Việt Nam, Tenten, Nhân Hòa, Cloudflare...) và tạo bản ghi theo đúng bảng DNS ở trên.
+                  </span>
+                </li>
+                <li className="flex gap-2.5">
+                  <span className="font-mono font-bold text-blue-700 dark:text-blue-400 shrink-0">03.</span>
+                  <span>
+                    {siteSettings.hostingProvider === 'vercel'
+                      ? 'Trên Vercel Dashboard → Project → Settings → Domains, nhấn Add để gắn cùng tên miền này để Vercel cấp chứng chỉ SSL HTTPS miễn phí.'
+                      : siteSettings.hostingProvider === 'cloudflare'
+                      ? 'Bật chế độ Proxied (đám mây cam) và chọn SSL/TLS Full (Strict) trên Cloudflare để bảo vệ chống DDoS và tự động cấp HTTPS.'
+                      : 'Cấu hình Nginx/Caddy server block với tên miền vừa thêm và chạy Certbot Let’s Encrypt để cấp chứng chỉ HTTPS.'}
+                  </span>
+                </li>
+                <li className="flex gap-2.5">
+                  <span className="font-mono font-bold text-blue-700 dark:text-blue-400 shrink-0">04.</span>
+                  <span>
+                    Quay lại bấm <strong>Kiểm tra DNS</strong> trên từng tên miền để xác nhận trạng thái trỏ chính xác và đặt làm <strong>Tên miền chính</strong>.
+                  </span>
+                </li>
+              </ol>
             </div>
           </div>
         </div>

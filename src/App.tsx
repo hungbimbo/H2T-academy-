@@ -40,6 +40,7 @@ import {
   INITIAL_PAYMENT_SETTINGS,
   INITIAL_PAYOUTS,
   INITIAL_PROGRESS,
+  INITIAL_SITE_SETTINGS,
   INITIAL_TAX_SETTINGS,
   INITIAL_TRANSACTIONS,
 } from './data/initialData';
@@ -56,6 +57,7 @@ import {
   PaymentSettings,
   PushNotification,
   SecurityEventLog,
+  SiteSettings,
   StudentProgress,
   TaxSettings,
   Transaction,
@@ -82,6 +84,7 @@ interface PersistedState {
   payouts: AffiliatePayout[];
   taxSettings: TaxSettings;
   paymentSettings: PaymentSettings;
+  siteSettings: SiteSettings;
   progressMap: Record<string, StudentProgress>;
   notifications: PushNotification[];
   emailLogs: EmailDispatchLog[];
@@ -141,6 +144,15 @@ function loadInitialState(): PersistedState {
             payouts: parsed.payouts ?? INITIAL_PAYOUTS,
             taxSettings: parsed.taxSettings ?? INITIAL_TAX_SETTINGS,
             paymentSettings: mergedPaymentSettings,
+            siteSettings: {
+              ...INITIAL_SITE_SETTINGS,
+              ...(parsed.siteSettings ?? {}),
+              domains:
+                Array.isArray(parsed.siteSettings?.domains) &&
+                parsed.siteSettings.domains.length > 0
+                  ? parsed.siteSettings.domains
+                  : INITIAL_SITE_SETTINGS.domains,
+            },
             progressMap: parsed.progressMap ?? INITIAL_PROGRESS,
             notifications: parsed.notifications ?? INITIAL_NOTIFICATIONS,
             emailLogs: parsed.emailLogs ?? INITIAL_EMAIL_LOGS,
@@ -160,6 +172,7 @@ function loadInitialState(): PersistedState {
     payouts: INITIAL_PAYOUTS,
     taxSettings: INITIAL_TAX_SETTINGS,
     paymentSettings: INITIAL_PAYMENT_SETTINGS,
+    siteSettings: INITIAL_SITE_SETTINGS,
     progressMap: INITIAL_PROGRESS,
     notifications: INITIAL_NOTIFICATIONS,
     emailLogs: INITIAL_EMAIL_LOGS,
@@ -230,6 +243,34 @@ export default function App() {
       // Ignore storage errors
     }
   }, [theme]);
+
+  // Sync live document title, SEO description, OpenGraph tags & primary canonical domain
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    const { siteName, seoDescription, enforceHttpsRedirect, domains } = state.siteSettings;
+    if (siteName.trim()) {
+      document.title = siteName.trim();
+      const ogTitle = document.querySelector('meta[property="og:title"]');
+      if (ogTitle) ogTitle.setAttribute('content', siteName.trim());
+    }
+    if (seoDescription.trim()) {
+      const desc = document.querySelector('meta[name="description"]');
+      if (desc) desc.setAttribute('content', seoDescription.trim());
+      const ogDesc = document.querySelector('meta[property="og:description"]');
+      if (ogDesc) ogDesc.setAttribute('content', seoDescription.trim());
+    }
+    const primaryDomain = domains.find((d) => d.isPrimary) || domains[0];
+    if (primaryDomain?.hostname) {
+      const protocol = enforceHttpsRedirect ? 'https' : 'http';
+      let canonicalLink = document.querySelector('link[rel="canonical"]');
+      if (!canonicalLink) {
+        canonicalLink = document.createElement('link');
+        canonicalLink.setAttribute('rel', 'canonical');
+        document.head.appendChild(canonicalLink);
+      }
+      canonicalLink.setAttribute('href', `${protocol}://${primaryDomain.hostname}/`);
+    }
+  }, [state.siteSettings]);
 
   const handleToggleTheme = useCallback(() => {
     setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'));
@@ -524,8 +565,14 @@ export default function App() {
   };
 
   const handleOpenClassroom = (courseId: string, lessonId?: string) => {
-    setSelectedCourseId(courseId);
-    setSelectedLessonId(lessonId);
+    if (currentUser.role === 'guest') {
+      const introCourse = state.courses[0];
+      setSelectedCourseId(introCourse?.id || courseId);
+      setSelectedLessonId(introCourse?.lessons[0]?.id);
+    } else {
+      setSelectedCourseId(courseId);
+      setSelectedLessonId(lessonId);
+    }
     setActiveView('classroom');
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
@@ -1656,6 +1703,7 @@ export default function App() {
             payouts={state.payouts}
             taxSettings={state.taxSettings}
             paymentSettings={state.paymentSettings}
+            siteSettings={state.siteSettings}
             emailLogs={state.emailLogs}
             currentAdminId={currentUser.id}
             onUpdateTaxSettings={(next) =>
@@ -1666,6 +1714,13 @@ export default function App() {
               setState((prev) => ({
                 ...prev,
                 paymentSettings: { ...next, autoApproveOrders: false },
+              }));
+            }}
+            onUpdateSiteSettings={(next) => {
+              if (currentUser.role !== 'admin') return;
+              setState((prev) => ({
+                ...prev,
+                siteSettings: next,
               }));
             }}
             onApproveTransaction={handleApproveTransaction}
@@ -1756,7 +1811,7 @@ export default function App() {
             <H2TLogo size="xs" />
             <span className="font-display font-bold text-slate-900 dark:text-white">H2T</span>
             <span aria-hidden="true">·</span>
-            <span>Bản quyền bởi H2T academy .</span>
+            <span>{state.siteSettings.footerCopyright || 'Bản quyền bởi H2T academy .'}</span>
           </div>
           <div className="flex flex-wrap items-center gap-5">
             <button

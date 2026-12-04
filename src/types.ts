@@ -183,6 +183,34 @@ export interface PaymentSettings {
   emailSenderName?: string;
 }
 
+export interface DomainRecord {
+  id: string;
+  hostname: string;
+  isPrimary: boolean;
+  dnsStatus: 'verified' | 'pending';
+  sslStatus: 'active' | 'provisioning';
+  recordType: 'A' | 'CNAME';
+  dnsHost: string;
+  dnsTarget: string;
+  txtHost: string;
+  txtValue: string;
+  lastCheckedAt?: string;
+  lastCheckMessage?: string;
+  addedAt: string;
+}
+
+export interface SiteSettings {
+  siteName: string;
+  siteTagline: string;
+  seoDescription: string;
+  footerCopyright: string;
+  hostingProvider: 'vercel' | 'cloudflare' | 'custom_vps';
+  customServerIp: string;
+  enforceHttpsRedirect: boolean;
+  enableWwwRedirect: boolean;
+  domains: DomainRecord[];
+}
+
 export interface AffiliatePayout {
   id: string;
   affiliateId: string;

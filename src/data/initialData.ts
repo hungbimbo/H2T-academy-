@@ -6,6 +6,7 @@ import {
   Member,
   PaymentSettings,
   PushNotification,
+  SiteSettings,
   StudentProgress,
   TaxSettings,
   Transaction,
@@ -46,6 +47,35 @@ export const INITIAL_PAYMENT_SETTINGS: PaymentSettings = {
   transferNotePrefix: 'TT-H2T',
   adminNotificationEmail: 'haohsingvietnam@gmail.com',
   emailSenderName: 'H2T Academy <no-reply@h2t.edu.vn>',
+};
+
+export const INITIAL_SITE_SETTINGS: SiteSettings = {
+  siteName: 'H2T — Đào tạo Chạy Quảng cáo Facebook Thực chiến',
+  siteTagline: 'Học chạy quảng cáo Facebook thực chiến · Bảo mật bản quyền & Affiliate',
+  seoDescription:
+    'H2T — Khóa học chạy quảng cáo Facebook thực chiến: Gói Online 499k không giới hạn học lại, Khóa Cơ Bản 4.999k cầm tay chỉ việc học lại offline trọn đời, Khóa Nâng Cao 9.999k hỗ trợ tại nhà trọn đời.',
+  footerCopyright: 'Bản quyền bởi H2T academy .',
+  hostingProvider: 'vercel',
+  customServerIp: '76.76.21.21',
+  enforceHttpsRedirect: true,
+  enableWwwRedirect: true,
+  domains: [
+    {
+      id: 'DOM-DEFAULT-1',
+      hostname: 'h2t-academy.vercel.app',
+      isPrimary: true,
+      dnsStatus: 'verified',
+      sslStatus: 'active',
+      recordType: 'CNAME',
+      dnsHost: 'h2t-academy',
+      dnsTarget: 'cname.vercel-dns.com',
+      txtHost: '_h2t-verify',
+      txtValue: 'h2t-domain-verify=default-vercel',
+      lastCheckedAt: '2026-12-01T08:00:00.000Z',
+      lastCheckMessage: 'Tên miền mặc định trên Vercel đã kích hoạt HTTPS SSL.',
+      addedAt: '2026-12-01T08:00:00.000Z',
+    },
+  ],
 };
 
 export const INITIAL_MEMBERS: Member[] = [
